@@ -16,13 +16,47 @@ let restartCheckpoint = null;
 let restartInProgress = false;
 let svgBedSize = null;
 let currentFrameCommands = [];//when generate gcode, this stores the max x and max y
-
+let elapsedTimerActive = false;
+let elapsedTimerPaused = false;
+let elapsedLastTick = 0;
 
 function showTab(id) {
   document.querySelectorAll('.tab').forEach(e => e.classList.remove('active'));
   document.getElementById(id).classList.add('active');
 }
 
+function startElapsedTimer() {
+  elapsedtimeMS = 0;
+  elapsedLastTick = performance.now();
+  elapsedTimerPaused = false;
+  elapsedTimerActive = true;
+}
+
+function updateElapsedTimer(paused) {
+  if (!elapsedTimerActive) return;
+
+  const now = performance.now();
+
+  // Count the interval since the previous update only if it was running.
+  if (!elapsedTimerPaused) {
+    elapsedtimeMS += now - elapsedLastTick;
+  }
+
+  elapsedLastTick = now;
+  elapsedTimerPaused = paused;
+}
+
+function stopElapsedTimer() {
+  if (!elapsedTimerActive) return;
+
+  // Account for the final running interval, if any.
+  updateElapsedTimer(true);
+  elapsedTimerActive = false;
+}
+
+function formatElapsedTime() {
+  return (elapsedtimeMS / 1000).toFixed(1);
+}
 
 
 function log(message) {
@@ -201,11 +235,21 @@ async function getStatus(manual = false) {
     const response = await fetch('/api/status');
     const status = await response.json();
 
+    updateElapsedTimer(Boolean(status.paused));
+
+
+    const countText =
+    document.getElementById('gcodeLineCount')?.textContent || '';
+    const totalLines = countText.match(/\d[\d,]*/)?.[0] || '?';
+
     document.getElementById('progress').textContent =
-      status.state + ' | owner: ' + status.owner +
-      ' | line: ' + status.line +
-      ' | X: ' + status.x + ' Y: ' + status.y;
-    if (status.debug) {
+  status.state + ' | owner: ' + status.owner +
+  ' | line: ' + status.line + ' of ' + totalLines +
+  ' | X: ' + status.x + ' Y: ' + status.y +
+  ' | elapsed: ' + formatElapsedTime() + ' s';
+
+
+   if (status.debug) {
       status.debug.split('\n').filter(Boolean).forEach(line => log(line));
     }
     updateLineNumbers(Number(status.line));
@@ -322,6 +366,9 @@ async function runJob(startLine = 1) {
     return;
   }
 
+  startElapsedTimer();
+  cancelJob = false;
+
   cancelJob = false;
 
   const lines = document.getElementById('program').value.split(/\r?\n/);
@@ -348,7 +395,7 @@ async function runJob(startLine = 1) {
 
       log('Queued line ' + (i + 1) + ': ' + line);
 
-      // M2/M30 ends the job. Don't send later lines.
+      // M2/M30 ends the job. Don't send later lines. 
       if (/^M(2|30)\b/i.test(line)) {
         endCommandQueued = true;
         break;
@@ -399,6 +446,7 @@ async function runJob(startLine = 1) {
     log('Could not retrieve stop checkpoint: ' + stopError);
   }
 } finally {
+  stopElapsedTimer();
   jobRunning = false;
   updateLineNumbers(0);
 }
@@ -875,102 +923,549 @@ function saveDrawingFeedRate() {
   localStorage.setItem(DRAWING_FEED_KEY, input.value);
   return true;
 }
+//double line
+// async function rasterFileToSvg(file) {
+//   const image = await createImageBitmap(file);
 
+//   // Bound memory and tracing work on phones and smaller devices.
+//   const maxPixels = 1_200_000;
+//   const scale = Math.min(
+//     1,
+//     Math.sqrt(maxPixels / (image.width * image.height))
+//   );
+//   const width = Math.max(1, Math.round(image.width * scale));
+//   const height = Math.max(1, Math.round(image.height * scale));
 
+//   const canvas = document.createElement('canvas');
+//   canvas.width = width;
+//   canvas.height = height;
 
-async function generateSvgGcode(switchToGCodeTab=false) {
-  const input = document.getElementById('svgFile');
-  const message = document.getElementById('svgMessage');
-  const file = input.files && input.files[0];
+//   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+//   if (!ctx) throw new Error('Could not create image canvas.');
 
-  if (!file) {
-    message.textContent = 'Choose an SVG file first.';
-    return;
-  }
+//   // White background handles transparent PNGs.
+//   ctx.fillStyle = '#fff';
+//   ctx.fillRect(0, 0, width, height);
+//   ctx.drawImage(image, 0, 0, width, height);
+//   image.close?.();
 
+//   const pixels = ctx.getImageData(0, 0, width, height).data;
+//   const isBlack = new Uint8Array(width * height);
 
-  if (!saveDrawingFeedRate()) return;
+//   // Lower threshold = darker pixels are required to count as black.
+//   const threshold = 180;
 
-  if (!svgBedSize) await loadSvgBedSize();
+//   for (let y = 0; y < height; y++) {
+//     for (let x = 0; x < width; x++) {
+//       const p = (y * width + x) * 4;
+//       const luminance =
+//         0.2126 * pixels[p] +
+//         0.7152 * pixels[p + 1] +
+//         0.0722 * pixels[p + 2];
 
-  const width = readSvgDimension('svgWidth', svgBedSize.x, 'Width');
-  if (width === null) return;
+//       if (luminance < threshold) isBlack[y * width + x] = 1;
+//     }
+//   }
 
-  const height = readSvgDimension('svgHeight', svgBedSize.y, 'Height');
-  if (height === null) return;
-  const drawingFeed = Number(
-    document.getElementById('drawingFeedRate').value
+//   // Add directed edges around black pixels only where the neighboring
+//   // pixel is white or outside the image.
+//   const edges = [];
+//   const starts = new Map();
+
+//   function addEdge(x1, y1, x2, y2) {
+//     const edge = { x1, y1, x2, y2, used: false };
+//     const key = `${x1},${y1}`;
+//     if (!starts.has(key)) starts.set(key, []);
+//     starts.get(key).push(edge);
+//     edges.push(edge);
+//   }
+
+//   const blackAt = (x, y) =>
+//     x >= 0 && x < width && y >= 0 && y < height &&
+//     isBlack[y * width + x] !== 0;
+
+//   for (let y = 0; y < height; y++) {
+//     for (let x = 0; x < width; x++) {
+//       if (!blackAt(x, y)) continue;
+
+//       if (!blackAt(x, y - 1)) addEdge(x, y, x + 1, y);
+//       if (!blackAt(x + 1, y)) addEdge(x + 1, y, x + 1, y + 1);
+//       if (!blackAt(x, y + 1)) addEdge(x + 1, y + 1, x, y + 1);
+//       if (!blackAt(x - 1, y)) addEdge(x, y + 1, x, y);
+//     }
+//   }
+
+//   // Follow edges into closed contours; discard collinear intermediate
+//   // points to keep path data smaller.
+//   const paths = [];
+
+//   for (const first of edges) {
+//     if (first.used) continue;
+
+//     const points = [{ x: first.x1, y: first.y1 }];
+//     let edge = first;
+//     let closed = false;
+//     let guard = 0;
+
+//     while (edge && !edge.used && guard++ <= edges.length) {
+//       edge.used = true;
+//       points.push({ x: edge.x2, y: edge.y2 });
+
+//       if (edge.x2 === first.x1 && edge.y2 === first.y1) {
+//         closed = true;
+//         break;
+//       }
+
+//       const candidates = (starts.get(`${edge.x2},${edge.y2}`) || [])
+//         .filter(candidate => !candidate.used);
+
+//       edge = candidates[0] || null;
+//     }
+
+//     if (!closed || points.length < 4) continue;
+
+//     const simplified = [];
+//     for (let i = 0; i < points.length; i++) {
+//       const previous = points[(i + points.length - 1) % points.length];
+//       const current = points[i];
+//       const next = points[(i + 1) % points.length];
+
+//       const straight =
+//         (previous.x === current.x && current.x === next.x) ||
+//         (previous.y === current.y && current.y === next.y);
+
+//       if (!straight) simplified.push(current);
+//     }
+
+//     if (simplified.length >= 3) {
+//       paths.push(
+//         'M' + simplified.map(p => `${p.x} ${p.y}`).join(' L') + ' Z'
+//       );
+//     }
+//   }
+
+//   if (!paths.length) {
+//     throw new Error('No dark outlines found. Try a darker image or adjust the threshold.');
+//   }
+
+//   const svgText =
+//     `<svg xmlns="http://www.w3.org/2000/svg" ` +
+//     `width="${width}" height="${height}" ` +
+//     `viewBox="0 0 ${width} ${height}">` +
+//     `<g fill="none" stroke="#000" stroke-width="1">` +
+//     paths.map(d => `<path d="${d}"/>`).join('') +
+//     `</g></svg>`;
+
+//   const baseName = file.name.replace(/\.[^.]+$/, '');
+//   return new File(
+//     [svgText],
+//     `${baseName}-traced.svg`,
+//     { type: 'image/svg+xml' }
+//   );
+// }
+
+//sinbgle line center
+//it uses Zhang–Suen thinning to reduce black strokes to one-pixel-wide skeletons, then writes those skeletons as SVG paths
+async function rasterFileToSvg(file) {
+  const image = await createImageBitmap(file);
+
+  // Thinning is computationally intensive, so limit the working image size.
+  const maxPixels = 300_000;
+  const scale = Math.min(
+    1,
+    Math.sqrt(maxPixels / (image.width * image.height))
   );
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
 
-  const preview = document.getElementById('svgPreview');
-  if (preview.dataset.url) URL.revokeObjectURL(preview.dataset.url);
-  preview.dataset.url = URL.createObjectURL(file);
-  preview.src = preview.dataset.url;
-  preview.style.display = 'block';
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
 
-  const editor = document.getElementById('program');
-  if (editor.value.trim()) {
-    const answer = confirm(
-      'The G-code editor is not empty. Save/download its contents before replacing it?'
-    );
-    if (answer) saveFile();
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    image.close?.();
+    throw new Error('Could not create image canvas.');
   }
 
-  message.textContent = 'Converting...';
+  // Composite transparent images onto white before thresholding.
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(image, 0, 0, width, height);
+  image.close?.();
 
-  try {
-   const tolerance = Number(document.getElementById('svgTolerance').value);
-    const result = await SvgConverter.convert(
-      file, width, height,
-      document.getElementById('svgMode').value,
-      drawingFeed,
-      tolerance,
-      document.getElementById('ignoreViewBoxFrame').value
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const mask = new Uint8Array(width * height);
+  const threshold = 180;
+
+  for (let i = 0; i < mask.length; i++) {
+    const p = i * 4;
+    const luminance =
+      0.2126 * pixels[p] +
+      0.7152 * pixels[p + 1] +
+      0.0722 * pixels[p + 2];
+
+    if (luminance < threshold) mask[i] = 1;
+  }
+
+  // Zhang–Suen thinning: repeatedly remove boundary pixels while
+  // preserving connectivity, until the strokes are approximately one pixel
+  // wide.
+  const at = (x, y) => mask[y * width + x];
+
+  function thinPass(pass) {
+    const remove = [];
+
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = y * width + x;
+        if (!mask[i]) continue;
+
+        // Clockwise neighbors: N, NE, E, SE, S, SW, W, NW.
+        const p = [
+          at(x, y - 1),
+          at(x + 1, y - 1),
+          at(x + 1, y),
+          at(x + 1, y + 1),
+          at(x, y + 1),
+          at(x - 1, y + 1),
+          at(x - 1, y),
+          at(x - 1, y - 1)
+        ];
+
+        const count = p.reduce((sum, value) => sum + value, 0);
+        if (count < 2 || count > 6) continue;
+
+        let transitions = 0;
+        for (let k = 0; k < 8; k++) {
+          if (p[k] === 0 && p[(k + 1) % 8] === 1) transitions++;
+        }
+        if (transitions !== 1) continue;
+
+        const n = p[0], e = p[2], s = p[4], w = p[6];
+
+        if (pass === 0) {
+          if (n * e * s !== 0) continue;
+          if (e * s * w !== 0) continue;
+        } else {
+          if (n * e * w !== 0) continue;
+          if (n * s * w !== 0) continue;
+        }
+
+        remove.push(i);
+      }
+    }
+
+    for (const i of remove) mask[i] = 0;
+    return remove.length > 0;
+  }
+
+  let changed = true;
+  let iterations = 0;
+  const maxIterations = 100;
+
+  while (changed && iterations++ < maxIterations) {
+    changed = thinPass(0);
+    changed = thinPass(1) || changed;
+  }
+
+  if (changed) {
+    throw new Error(
+      'Image tracing took too long. Try a smaller or simpler image.'
     );
+  }
 
+  // Build a graph from skeleton pixels. Suppress a diagonal connection when
+  // an orthogonal skeleton pixel already connects the same corner; this
+  // reduces false shortcuts at right-angle joins.
+  const neighbors = new Map();
+  const directions = [
+    [-1, -1], [0, -1], [1, -1],
+    [-1,  0],           [1,  0],
+    [-1,  1], [0,  1], [1,  1]
+  ];
 
-const s = result.stats;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const index = y * width + x;
+      if (!mask[index]) continue;
 
-currentFrameCommands = await makeFrameCommands(
-  result.stats.maxX,
-  result.stats.maxY
-);
-document.getElementById('convertedFileSize').textContent =
-  `${(s.inputBytes / 1024).toFixed(1)} KB`;
+      const list = [];
 
-document.getElementById('convertedShapeCount').textContent =
-  s.shapeCount.toLocaleString();
+      for (const [dx, dy] of directions) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
 
-document.getElementById('convertedPoints').textContent =
-  `${s.sampledPointCount.toLocaleString()} to ` +
-  `${s.simplifiedPointCount.toLocaleString()}`;
+        const next = ny * width + nx;
+        if (!mask[next]) continue;
 
-document.getElementById('convertedPathDataChars').textContent =
-  document.getElementById('svgPathDataChars').textContent;
+        if (dx !== 0 && dy !== 0) {
+          const horizontal = y * width + nx;
+          const vertical = ny * width + x;
+          if (mask[horizontal] || mask[vertical]) continue;
+        }
 
-document.getElementById('convertedRemoved').textContent =
-  s.removedPointCount.toLocaleString();
+        list.push(next);
+      }
 
+      neighbors.set(index, list);
+    }
+  }
 
-if (result.warning) {
-  document.getElementById('svgWarning').textContent = result.warning;
+  if (!neighbors.size) {
+    throw new Error(
+      'No dark outlines found. Try a darker image or adjust the threshold.'
+    );
+  }
+
+  const visitedEdges = new Set();
+  const edgeKey = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+
+  function tracePath(start, firstNext) {
+    const points = [start];
+    let previous = start;
+    let current = firstNext;
+    visitedEdges.add(edgeKey(previous, current));
+
+    let guard = 0;
+
+    while (guard++ <= neighbors.size + 1) {
+      points.push(current);
+
+      // Stop at endpoints and junctions.
+      const adjacent = neighbors.get(current) || [];
+      if (adjacent.length !== 2) break;
+
+      const next = adjacent[0] === previous ? adjacent[1] : adjacent[0];
+      const key = edgeKey(current, next);
+
+      if (visitedEdges.has(key)) break;
+
+      visitedEdges.add(key);
+      previous = current;
+      current = next;
+
+      if (current === start) {
+        points.push(current);
+        break;
+      }
+    }
+
+    return points;
+  }
+
+  const chains = [];
+
+  // First trace branches from endpoints and junctions.
+  for (const [index, adjacent] of neighbors) {
+    if (adjacent.length === 2) continue;
+
+    for (const next of adjacent) {
+      const key = edgeKey(index, next);
+      if (!visitedEdges.has(key)) {
+        chains.push(tracePath(index, next));
+      }
+    }
+  }
+
+  // Then trace any remaining closed loops.
+  for (const [index, adjacent] of neighbors) {
+    for (const next of adjacent) {
+      const key = edgeKey(index, next);
+      if (!visitedEdges.has(key)) {
+        chains.push(tracePath(index, next));
+      }
+    }
+  }
+
+  function simplifyChain(indices) {
+    const points = indices.map(index => ({
+      x: (index % width) + 0.5,
+      y: Math.floor(index / width) + 0.5
+    }));
+
+    if (points.length < 3) return points;
+
+    const result = [points[0]];
+
+    for (let i = 1; i < points.length - 1; i++) {
+      const a = result[result.length - 1];
+      const b = points[i];
+      const c = points[i + 1];
+
+      const cross =
+        (b.x - a.x) * (c.y - b.y) -
+        (b.y - a.y) * (c.x - b.x);
+
+      if (Math.abs(cross) > 0.001) result.push(b);
+    }
+
+    result.push(points[points.length - 1]);
+    return result;
+  }
+
+  const pathElements = [];
+
+  for (const chain of chains) {
+    const points = simplifyChain(chain);
+    if (points.length < 2) continue;
+
+    const d = points
+      .map((point, index) =>
+        `${index === 0 ? 'M' : 'L'}${point.x} ${point.y}`
+      )
+      .join(' ');
+
+    pathElements.push(`<path d="${d}"/>`);
+  }
+
+  if (!pathElements.length) {
+    throw new Error('Could not trace any image lines.');
+  }
+
+  const svgText =
+    `<svg xmlns="http://www.w3.org/2000/svg" ` +
+    `width="${width}" height="${height}" ` +
+    `viewBox="0 0 ${width} ${height}">` +
+    `<g fill="none" stroke="#000" stroke-width="1">` +
+    pathElements.join('') +
+    `</g></svg>`;
+
+  const baseName = file.name.replace(/\.[^.]+$/, '');
+  return new File(
+    [svgText],
+    `${baseName}-centerline.svg`,
+    { type: 'image/svg+xml' }
+  );
 }
 
 
+function isRasterImage(file) {
+  return /^image\/(png|jpeg)$/i.test(file.type) ||
+    /\.(png|jpe?g)$/i.test(file.name);
+}
+
+
+async function generateSvgGcode(switchToGCodeTab = false) {
+  const input = document.getElementById('svgFile');
+  const message = document.getElementById('svgMessage');
+  const selectedFile = input.files && input.files[0];
+
+  if (!selectedFile) {
+    message.textContent = 'Choose an SVG, JPEG, or PNG file first.';
+    return;
+  }
+
+  let file;
+
+  try {
+    if (isRasterImage(selectedFile)) {
+      message.textContent = 'Tracing image…';
+      file = await rasterFileToSvg(selectedFile);
+    } else {
+      file = selectedFile;
+    }
+  } catch (error) {
+    message.textContent = 'Image conversion failed: ' + error.message;
+    log('Image conversion failed: ' + error.message);
+    return;
+  }
+
+  if (!saveDrawingFeedRate()) return;
+
+  try {
+    if (!svgBedSize) await loadSvgBedSize();
+
+    const width = readSvgDimension('svgWidth', svgBedSize.x, 'Width');
+    if (width === null) return;
+
+    const height = readSvgDimension('svgHeight', svgBedSize.y, 'Height');
+    if (height === null) return;
+
+    const drawingFeed = Number(
+      document.getElementById('drawingFeedRate').value
+    );
+
+    const preview = document.getElementById('svgPreview');
+    if (preview.dataset.url) {
+      URL.revokeObjectURL(preview.dataset.url);
+    }
+
+    preview.dataset.url = URL.createObjectURL(file);
+    preview.src = preview.dataset.url;
+    preview.style.display = 'block';
+
+    const editor = document.getElementById('program');
+    if (editor.value.trim()) {
+      const answer = confirm(
+        'The G-code editor is not empty. Save/download its contents before replacing it?'
+      );
+      if (answer) saveFile();
+    }
+
+    message.textContent = 'Converting to G-code…';
+
+    const tolerance = Number(
+      document.getElementById('svgTolerance').value
+    );
+
+    const result = await SvgConverter.convert(
+      file,
+      width,
+      height,
+      document.getElementById('svgMode').value,
+      drawingFeed,
+      tolerance,
+      document.getElementById('ignoreViewBoxFrame').value,
+       SvgConverter.NEAREST_NEIGHBOR
+    );
+
+    const stats = result.stats;
+
+    currentFrameCommands = await makeFrameCommands(
+      stats.maxX,
+      stats.maxY
+    );
+
+    document.getElementById('convertedFileSize').textContent =
+      `${(stats.inputBytes / 1024).toFixed(1)} KB`;
+
+    document.getElementById('convertedShapeCount').textContent =
+      stats.shapeCount.toLocaleString();
+
+    document.getElementById('convertedPoints').textContent =
+      `${stats.sampledPointCount.toLocaleString()} to ` +
+      `${stats.simplifiedPointCount.toLocaleString()}`;
+
+    document.getElementById('convertedPathDataChars').textContent =
+      document.getElementById('svgPathDataChars').textContent;
+
+    document.getElementById('convertedRemoved').textContent =
+      stats.removedPointCount.toLocaleString();
+
+    document.getElementById('svgWarning').textContent =
+      result.warning || '';
+
     editor.value = result.gcode;
-   
-  document.getElementById('gcodeLineCount').textContent = `G-code line count: ${s.gcodeLineCount}`;
+
+    document.getElementById('gcodeLineCount').textContent =
+      `G-code line count: ${stats.gcodeLineCount}`;
+
     updateLineNumbers();
+
     if (switchToGCodeTab) showTab('file');
 
     message.textContent = result.warning || 'G-code generated.';
-    log('Generated G-code from ' + file.name);
+    log('Generated G-code from ' + selectedFile.name);
+
     if (result.warning) log(result.warning);
   } catch (error) {
     message.textContent = 'SVG conversion failed: ' + error.message;
     log('SVG conversion failed: ' + error.message);
   }
 }
+
 
 updateLineNumbers();
 refreshHelp();

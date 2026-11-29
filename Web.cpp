@@ -323,18 +323,18 @@ pre{white-space:pre-wrap;background:#eee;padding:10px;max-height:180px;overflow:
       <!-- Keep Step 1 and Step 2, including the options and table, here. -->
 
       <div class="svg-upload-step">
-        <h4>Step 1: Choose your SVG file</h4>
+      <h4>Step 1: Choose an SVG, JPEG, or PNG file</h4>
 
-        <label class="svg-upload-button" for="svgFile">
-          Choose SVG file
-        </label>
-        <input
-          id="svgFile"
-          class="svg-file-input"
-          type="file"
-          accept=".svg,image/svg+xml"
-          onchange="previewSvg(this)"
-        >
+      <label class="svg-upload-button" for="svgFile">
+        Choose drawing file
+      </label>
+      <input
+        id="svgFile"
+        class="svg-file-input"
+        type="file"
+        accept=".svg,.png,.jpg,.jpeg,image/svg+xml,image/png,image/jpeg"
+        onchange="previewSvg(this)"
+      >
         <span id="svgFileName" aria-live="polite">No file selected</span>
       </div>
 

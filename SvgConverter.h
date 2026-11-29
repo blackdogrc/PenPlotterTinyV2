@@ -1,6 +1,9 @@
 static const char SVG_CONVERTER_JS[] PROGMEM = R"SVGJS(
 class SvgConverter {
   static NS = 'http://www.w3.org/2000/svg';
+  //DRAWING TECHNIQUES
+  static TOP_TO_BOTTOM = 'TOP_TO_BOTTOM';
+  static NEAREST_NEIGHBOR = 'NEAREST_NEIGHBOR';
 
   static numberWithUnit(value, fallback) {
     if (!value) return fallback;
@@ -203,16 +206,65 @@ class SvgConverter {
 
     return result;
   }
+static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
+  const remaining = paths
+    .map(points => points)
+    .filter(points => points.length > 0);
+
+  const ordered = [];
+  let current = start;
+
+  while (remaining.length) {
+    let bestIndex = -1;
+    let bestReverse = false;
+    let bestDistanceSq = Infinity;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const points = remaining[i];
+      const first = points[0];
+      const last = points[points.length - 1];
+
+      const firstDistanceSq =
+        (first.x - current.x) ** 2 + (first.y - current.y) ** 2;
+      const lastDistanceSq =
+        (last.x - current.x) ** 2 + (last.y - current.y) ** 2;
+
+      if (firstDistanceSq < bestDistanceSq) {
+        bestIndex = i;
+        bestReverse = false;
+        bestDistanceSq = firstDistanceSq;
+      }
+
+      const isClosed =
+        Math.hypot(first.x - last.x, first.y - last.y) < 0.001;
+
+      if (!isClosed && lastDistanceSq < bestDistanceSq) {
+        bestIndex = i;
+        bestReverse = true;
+        bestDistanceSq = lastDistanceSq;
+      }
+    }
+
+    const [points] = remaining.splice(bestIndex, 1);
+    const chosen = bestReverse ? [...points].reverse() : points;
+
+    ordered.push(chosen);
+    current = chosen[chosen.length - 1];
+  }
+
+  return ordered;
+}
 
   static async convert(
-    file,
-    width,
-    height,
-    mode,
-    drawingFeed,
-    simplifyTolerance = 0.15,
-    ignoreViewBoxFrame = false
-  ) {
+  file,
+  width,
+  height,
+  mode,
+  drawingFeed,
+  simplifyTolerance = 0.15,
+  ignoreViewBoxFrame = false,
+  pathOrder = SvgConverter.TOP_TO_BOTTOM
+) {
     let maxX = 0;
     let maxY = 0;
     if (!Number.isFinite(simplifyTolerance) || simplifyTolerance < 0) {
@@ -408,7 +460,12 @@ class SvgConverter {
     let drawnSegments = 0;
     let feedWritten = false;
 
-    for (const points of paths) {
+    const pathsToDraw =
+    pathOrder === SvgConverter.NEAREST_NEIGHBOR
+      ? SvgConverter.orderPathsNearestNeighbor(paths)
+      : paths; // TOP_TO_BOTTOM preserves the existing SVG order
+
+    for (const points of pathsToDraw) {
       let penDown = false;
       let lastEnd = null;
 
