@@ -10,7 +10,8 @@
 // Select the motor type used by this build: UNCOMMENT the one you want, only 1 can be used 
 //#define MOTOR_TYPE MOTOR_TYPE_28BYJ48
 #define MOTOR_TYPE MOTOR_TYPE_NEMA17
-#define APP_VERSION "1.2.2"
+
+#define APP_VERSION "1.3.1"
 
 
 //End stops
@@ -99,3 +100,4 @@ constexpr bool CONTROL_SOURCE_LOCKING_ENABLED = true;
 static constexpr uint8_t QUEUE_SIZE = 50;
 //motion 16
 static constexpr uint8_t PLANNER_CAPACITY = 32;
+

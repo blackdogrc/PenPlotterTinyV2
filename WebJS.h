@@ -1870,7 +1870,8 @@ try {
       drawingFeed,
       tolerance,
       document.getElementById('ignoreViewBoxFrame').value,
-       SvgConverter.NEAREST_NEIGHBOR
+       SvgConverter.NEAREST_NEIGHBOR,
+       0.2
     );
 
     const stats = result.stats;

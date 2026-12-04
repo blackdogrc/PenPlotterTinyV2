@@ -263,7 +263,8 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
   drawingFeed,
   simplifyTolerance = 0.15,
   ignoreViewBoxFrame = false,
-  pathOrder = SvgConverter.TOP_TO_BOTTOM
+  pathOrder = SvgConverter.TOP_TO_BOTTOM,
+  maxSampleSpacingMm = 0.2
 ) {
     let maxX = 0;
     let maxY = 0;

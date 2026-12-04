@@ -56,6 +56,8 @@ void Motion::begin() {
     }
     xMotor.setCurrentPosition(0);
     yMotor.setCurrentPosition(0);
+    lastPlannedXmm_ = xMm_;
+    lastPlannedYmm_ = yMm_;
   }
 
 
@@ -207,28 +209,98 @@ void Motion::clearPlanner() {
   plannerHead_ = 0;
   plannerTail_ = 0;
   plannerCount_ = 0;
+
+  lastPlannedXmm_ = xMm_;
+  lastPlannedYmm_ = yMm_;
 }
 
 
 bool Motion::plannerFull() const {
   return plannerCount_ >= PLANNER_CAPACITY;
 }
+static bool canMergeCollinear(
+    float ax, float ay,
+    float bx, float by,
+    float cx, float cy,
+    float maxDeviationMm)
+{
+  const double abx = bx - ax;
+  const double aby = by - ay;
+  const double bcx = cx - bx;
+  const double bcy = cy - by;
 
-bool Motion::enqueuePlannedMove(float xMm, float yMm, float feedMmMin) {
-  if (!isfinite(xMm) || !isfinite(yMm) || !isfinite(feedMmMin) || feedMmMin <= 0.0f) {
+  const double abLen = hypot(abx, aby);
+  const double bcLen = hypot(bcx, bcy);
+
+  if (abLen < 1e-6 || bcLen < 1e-6) return false;
+
+  // Reject reversal or a near-180-degree turn.
+  if (abx * bcx + aby * bcy <= 0.0) return false;
+
+  // Perpendicular distance from B to the infinite line A-C.
+  const double acx = cx - ax;
+  const double acy = cy - ay;
+  const double acLen = hypot(acx, acy);
+
+  if (acLen < 1e-6) return false;
+
+  const double deviation =
+      fabs(acx * (ay - by) - (ax - bx) * acy) / acLen;
+
+  return deviation <= maxDeviationMm;
+}
+
+bool Motion::enqueuePlannedMove(
+    float xMm, float yMm, float feedMmMin)
+{
+  if (!isfinite(xMm) || !isfinite(yMm) ||
+      !isfinite(feedMmMin) || feedMmMin <= 0.0f) {
     Debugger::log("Planner rejected move: invalid position or feed");
     return false;
+  }
+
+  const float startX = lastPlannedXmm_;
+  const float startY = lastPlannedYmm_;
+
+  // Only merge with a move that is still pending in the planner.
+  if (plannerCount_ > 0) {
+    const int tailIndex =
+        (plannerHead_ + PLANNER_CAPACITY - 1) % PLANNER_CAPACITY;
+    PlannedMove& tail = planner_[tailIndex];
+
+    const bool sameFeed =
+        fabsf(tail.feedMmMin - feedMmMin) < 0.01f;
+
+    if (sameFeed &&
+        canMergeCollinear(
+            tail.startXmm, tail.startYmm,
+            tail.xMm, tail.yMm,
+            xMm, yMm,
+            collinearToleranceMm_)) {
+      tail.xMm = xMm;
+      tail.yMm = yMm;
+      lastPlannedXmm_ = xMm;
+      lastPlannedYmm_ = yMm;
+      return true;
+    }
   }
 
   if (plannerFull()) {
     return false;
   }
 
-  planner_[plannerHead_] = { xMm, yMm, feedMmMin };
+  planner_[plannerHead_] = {
+    startX, startY, xMm, yMm, feedMmMin
+  };
+
   plannerHead_ = (plannerHead_ + 1) % PLANNER_CAPACITY;
   ++plannerCount_;
+
+  lastPlannedXmm_ = xMm;
+  lastPlannedYmm_ = yMm;
   return true;
 }
+
 
 bool Motion::peekPlannedMove(PlannedMove& move) const {
   if (plannerEmpty()) {
@@ -471,3 +543,6 @@ bool Motion::setEndstopPolarity(bool xActiveLow, bool yActiveLow) {
   yEndstopActiveLow_ = yActiveLow;
   return true;
 }
+
+
+
