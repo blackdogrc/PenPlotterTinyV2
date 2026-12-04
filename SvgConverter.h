@@ -263,7 +263,8 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
   drawingFeed,
   simplifyTolerance = 0.15,
   ignoreViewBoxFrame = false,
-  pathOrder = SvgConverter.TOP_TO_BOTTOM
+  pathOrder = SvgConverter.TOP_TO_BOTTOM,
+  maxSampleSpacingMm = 0.2
 ) {
     let maxX = 0;
     let maxY = 0;
@@ -413,14 +414,20 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
 
         if (!Number.isFinite(length) || length <= 0) continue;
 
-        // Limit sampling to at most 3000 steps for each shape.  over samples straight, undersamples curves.
-       // const steps = Math.max(1, Math.min(3000, Math.ceil(length / 2)));  
-      //Better: 
-        const maxSampleSpacingMm = 0.2; // tune for the plotter
-        const steps = Math.max(
-          1,
-          Math.min(10000, Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm))
-        );
+     const mmPerSvgUnitX = physicalW / vb.w * scale;
+      const mmPerSvgUnitY = physicalH / vb.h * scale;
+      const plottedMmPerSvgUnit = Math.max(
+        mmPerSvgUnitX,
+        mmPerSvgUnitY
+      );
+
+      const steps = Math.max(
+        1,
+        Math.min(
+          10000,
+          Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm)
+        )
+      );
 
         const points = [];
         const shapeMatrix = shape.getScreenCTM();

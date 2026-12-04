@@ -64,14 +64,19 @@ public:
   bool penUpBeforeStop() const {
     return penUpBeforeStop_;
   }
-  //planning buffer
+
+  //Planning buffer
   struct PlannedMove {
-    float xMm;
-    float yMm;
+    float startXmm;
+    float startYmm;
+    float xMm;       // endpoint
+    float yMm;       // endpoint
     float feedMmMin;
   };
 
-
+float lastPlannedXmm_ = 0.0f;
+float lastPlannedYmm_ = 0.0f;
+float collinearToleranceMm_ = 0.01f;
 
   PlannedMove planner_[PLANNER_CAPACITY];
   uint8_t plannerHead_ = 0;
