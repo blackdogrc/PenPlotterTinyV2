@@ -413,8 +413,15 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
 
         if (!Number.isFinite(length) || length <= 0) continue;
 
-        // Limit sampling to at most 3000 steps for each shape.
-        const steps = Math.max(1, Math.min(3000, Math.ceil(length / 2)));
+        // Limit sampling to at most 3000 steps for each shape.  over samples straight, undersamples curves.
+       // const steps = Math.max(1, Math.min(3000, Math.ceil(length / 2)));  
+      //Better: 
+        const maxSampleSpacingMm = 0.2; // tune for the plotter
+        const steps = Math.max(
+          1,
+          Math.min(10000, Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm))
+        );
+
         const points = [];
         const shapeMatrix = shape.getScreenCTM();
 
@@ -488,7 +495,8 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
         if (Math.hypot(b.x - a.x, b.y - a.y) < 0.001) continue;
 
         maxX = Math.max(maxX, a.x, b.x);
-        maxY = Math.max(maxY, height - a.y, height - b.y);
+       // maxY = Math.max(maxY, height - a.y, height - b.y); //reverses y
+       maxY = Math.max(maxY, a.y, b.y);
         if (Math.hypot(b.x - a.x, b.y - a.y) < 0.001) continue;
 
         const samePoint = lastEnd &&
@@ -498,14 +506,16 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
           if (penDown) out.push('M5');
 
           out.push(
-            `G0 X${a.x.toFixed(3)} Y${(height - a.y).toFixed(3)}`,
+            //`G0 X${a.x.toFixed(3)} Y${(height - a.y).toFixed(3)}`,reverses
+            `G0 X${a.x.toFixed(3)} Y${a.y.toFixed(3)}`,
             'M3'
           );
           penDown = true;
         }
 
         const bx = b.x.toFixed(3);
-        const by = (height - b.y).toFixed(3);
+        //const by = (height - b.y).toFixed(3);reverses
+        const by = b.y.toFixed(3);
 
         if (!feedWritten) {
           out.push(`G1 X${bx} Y${by} F${Math.round(drawingFeed)}`);

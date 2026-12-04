@@ -19,6 +19,29 @@ let currentFrameCommands = [];//when generate gcode, this stores the max x and m
 let elapsedTimerActive = false;
 let elapsedTimerPaused = false;
 let elapsedLastTick = 0;
+let generatedSvgText = '';
+
+function clearGeneratedSvg() {
+  generatedSvgText = '';
+  document.getElementById('saveSvgButton').disabled = true;
+}
+
+function saveGeneratedSvg() {
+  if (!generatedSvgText) return;
+
+  const blob = new Blob([generatedSvgText], {
+    type: 'image/svg+xml;charset=utf-8'
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+
+  link.href = url;
+  link.download = 'plotter-generated.svg';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function showTab(id) {
   document.querySelectorAll('.tab').forEach(e => e.classList.remove('active'));
@@ -54,11 +77,22 @@ function stopElapsedTimer() {
   elapsedTimerActive = false;
 }
 
+// function formatElapsedTime() {
+//   return (elapsedtimeMS / 1000).toFixed(1);
+// }
+
 function formatElapsedTime() {
-  return (elapsedtimeMS / 1000).toFixed(1);
+  const totalSeconds = elapsedtimeMS / 1000;
+
+  if (totalSeconds < 60) {
+    return `${totalSeconds.toFixed(1)} sec`;
+  }
+
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = (totalSeconds % 60).toFixed(1);
+
+  return `${minutes} min ${seconds} sec`;
 }
-
-
 function log(message) {
   if (consolePaused) {
     pausedConsoleLines.push(message);
@@ -246,7 +280,7 @@ async function getStatus(manual = false) {
   status.state + ' | owner: ' + status.owner +
   ' | line: ' + status.line + ' of ' + totalLines +
   ' | X: ' + status.x + ' Y: ' + status.y +
-  ' | elapsed: ' + formatElapsedTime() + ' s';
+  ' | elapsed: ' + formatElapsedTime() ;
 
 
    if (status.debug) {
@@ -626,6 +660,7 @@ async function makeFrameCommands(maxX, maxY) {
 
 
 function previewSvg(input) {
+  clearGeneratedSvg()
 
   const hasFile = Boolean(input.files && input.files.length);
   document.getElementById('svg-upload-step').hidden = !hasFile;
@@ -1066,279 +1101,665 @@ function saveDrawingFeedRate() {
 
 //sinbgle line center
 //it uses Zhang–Suen thinning to reduce black strokes to one-pixel-wide skeletons, then writes those skeletons as SVG paths
-async function rasterFileToSvg(file) {
+// async function rasterFileToSvg(file) {
+//   const image = await createImageBitmap(file);
+
+//   // Thinning is computationally intensive, so limit the working image size.
+//   const maxPixels = 300_000;
+//   const scale = Math.min(
+//     1,
+//     Math.sqrt(maxPixels / (image.width * image.height))
+//   );
+//   const width = Math.max(1, Math.round(image.width * scale));
+//   const height = Math.max(1, Math.round(image.height * scale));
+
+//   const canvas = document.createElement('canvas');
+//   canvas.width = width;
+//   canvas.height = height;
+
+//   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+//   if (!ctx) {
+//     image.close?.();
+//     throw new Error('Could not create image canvas.');
+//   }
+
+//   // Composite transparent images onto white before thresholding.
+//   ctx.fillStyle = '#fff';
+//   ctx.fillRect(0, 0, width, height);
+//   ctx.drawImage(image, 0, 0, width, height);
+//   image.close?.();
+
+//   const pixels = ctx.getImageData(0, 0, width, height).data;
+//   const mask = new Uint8Array(width * height);
+//   const threshold = 180;
+
+//   for (let i = 0; i < mask.length; i++) {
+//     const p = i * 4;
+//     const luminance =
+//       0.2126 * pixels[p] +
+//       0.7152 * pixels[p + 1] +
+//       0.0722 * pixels[p + 2];
+
+//     if (luminance < threshold) mask[i] = 1;
+//   }
+
+//   // Zhang–Suen thinning: repeatedly remove boundary pixels while
+//   // preserving connectivity, until the strokes are approximately one pixel
+//   // wide.
+//   const at = (x, y) => mask[y * width + x];
+
+//   function thinPass(pass) {
+//     const remove = [];
+
+//     for (let y = 1; y < height - 1; y++) {
+//       for (let x = 1; x < width - 1; x++) {
+//         const i = y * width + x;
+//         if (!mask[i]) continue;
+
+//         // Clockwise neighbors: N, NE, E, SE, S, SW, W, NW.
+//         const p = [
+//           at(x, y - 1),
+//           at(x + 1, y - 1),
+//           at(x + 1, y),
+//           at(x + 1, y + 1),
+//           at(x, y + 1),
+//           at(x - 1, y + 1),
+//           at(x - 1, y),
+//           at(x - 1, y - 1)
+//         ];
+
+//         const count = p.reduce((sum, value) => sum + value, 0);
+//         if (count < 2 || count > 6) continue;
+
+//         let transitions = 0;
+//         for (let k = 0; k < 8; k++) {
+//           if (p[k] === 0 && p[(k + 1) % 8] === 1) transitions++;
+//         }
+//         if (transitions !== 1) continue;
+
+//         const n = p[0], e = p[2], s = p[4], w = p[6];
+
+//         if (pass === 0) {
+//           if (n * e * s !== 0) continue;
+//           if (e * s * w !== 0) continue;
+//         } else {
+//           if (n * e * w !== 0) continue;
+//           if (n * s * w !== 0) continue;
+//         }
+
+//         remove.push(i);
+//       }
+//     }
+
+//     for (const i of remove) mask[i] = 0;
+//     return remove.length > 0;
+//   }
+
+//   let changed = true;
+//   let iterations = 0;
+//   const maxIterations = 100;
+
+//   while (changed && iterations++ < maxIterations) {
+//     changed = thinPass(0);
+//     changed = thinPass(1) || changed;
+//   }
+
+//   if (changed) {
+//     throw new Error(
+//       'Image tracing took too long. Try a smaller or simpler image.'
+//     );
+//   }
+
+//   // Build a graph from skeleton pixels. Suppress a diagonal connection when
+//   // an orthogonal skeleton pixel already connects the same corner; this
+//   // reduces false shortcuts at right-angle joins.
+//   const neighbors = new Map();
+//   const directions = [
+//     [-1, -1], [0, -1], [1, -1],
+//     [-1,  0],           [1,  0],
+//     [-1,  1], [0,  1], [1,  1]
+//   ];
+
+//   for (let y = 0; y < height; y++) {
+//     for (let x = 0; x < width; x++) {
+//       const index = y * width + x;
+//       if (!mask[index]) continue;
+
+//       const list = [];
+
+//       for (const [dx, dy] of directions) {
+//         const nx = x + dx;
+//         const ny = y + dy;
+//         if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+
+//         const next = ny * width + nx;
+//         if (!mask[next]) continue;
+
+//         if (dx !== 0 && dy !== 0) {
+//           const horizontal = y * width + nx;
+//           const vertical = ny * width + x;
+//           if (mask[horizontal] || mask[vertical]) continue;
+//         }
+
+//         list.push(next);
+//       }
+
+//       neighbors.set(index, list);
+//     }
+//   }
+
+//   if (!neighbors.size) {
+//     throw new Error(
+//       'No dark outlines found. Try a darker image or adjust the threshold.'
+//     );
+//   }
+
+//   const visitedEdges = new Set();
+//   const edgeKey = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+
+//   function tracePath(start, firstNext) {
+//     const points = [start];
+//     let previous = start;
+//     let current = firstNext;
+//     visitedEdges.add(edgeKey(previous, current));
+
+//     let guard = 0;
+
+//     while (guard++ <= neighbors.size + 1) {
+//       points.push(current);
+
+//       // Stop at endpoints and junctions.
+//       const adjacent = neighbors.get(current) || [];
+//       if (adjacent.length !== 2) break;
+
+//       const next = adjacent[0] === previous ? adjacent[1] : adjacent[0];
+//       const key = edgeKey(current, next);
+
+//       if (visitedEdges.has(key)) break;
+
+//       visitedEdges.add(key);
+//       previous = current;
+//       current = next;
+
+//       if (current === start) {
+//         points.push(current);
+//         break;
+//       }
+//     }
+
+//     return points;
+//   }
+
+//   const chains = [];
+
+//   // First trace branches from endpoints and junctions.
+//   for (const [index, adjacent] of neighbors) {
+//     if (adjacent.length === 2) continue;
+
+//     for (const next of adjacent) {
+//       const key = edgeKey(index, next);
+//       if (!visitedEdges.has(key)) {
+//         chains.push(tracePath(index, next));
+//       }
+//     }
+//   }
+
+//   // Then trace any remaining closed loops.
+//   for (const [index, adjacent] of neighbors) {
+//     for (const next of adjacent) {
+//       const key = edgeKey(index, next);
+//       if (!visitedEdges.has(key)) {
+//         chains.push(tracePath(index, next));
+//       }
+//     }
+//   }
+
+//   function simplifyChain(indices) {
+//     const points = indices.map(index => ({
+//       x: (index % width) + 0.5,
+//       y: Math.floor(index / width) + 0.5
+//     }));
+
+//     if (points.length < 3) return points;
+
+//     const result = [points[0]];
+
+//     for (let i = 1; i < points.length - 1; i++) {
+//       const a = result[result.length - 1];
+//       const b = points[i];
+//       const c = points[i + 1];
+
+//       const cross =
+//         (b.x - a.x) * (c.y - b.y) -
+//         (b.y - a.y) * (c.x - b.x);
+
+//       if (Math.abs(cross) > 0.001) result.push(b);
+//     }
+
+//     result.push(points[points.length - 1]);
+//     return result;
+//   }
+
+//   const pathElements = [];
+
+//   for (const chain of chains) {
+//     const points = simplifyChain(chain);
+//     if (points.length < 2) continue;
+
+//     const d = points
+//       .map((point, index) =>
+//         `${index === 0 ? 'M' : 'L'}${point.x} ${point.y}`
+//       )
+//       .join(' ');
+
+//     pathElements.push(`<path d="${d}"/>`);
+//   }
+
+//   if (!pathElements.length) {
+//     throw new Error('Could not trace any image lines.');
+//   }
+
+//   const svgText =
+//     `<svg xmlns="http://www.w3.org/2000/svg" ` +
+//     `width="${width}" height="${height}" ` +
+//     `viewBox="0 0 ${width} ${height}">` +
+//     `<g fill="none" stroke="#000" stroke-width="1">` +
+//     pathElements.join('') +
+//     `</g></svg>`;
+
+//   const baseName = file.name.replace(/\.[^.]+$/, '');
+//   return new File(
+//     [svgText],
+//     `${baseName}-centerline.svg`,
+//     { type: 'image/svg+xml' }
+//   );
+// }
+
+//USAGE: const svgFile = await rasterFileToSvg(file, {
+//   pixelCap: 600_000,
+//   smoothingPasses: 2,
+//   simplificationTolerance: 0.7
+// });
+async function rasterFileToSvg(file, options = {}) {
+  const {
+    pixelCap = 300_000,
+    smoothingPasses = 2,
+    simplificationTolerance = 0.7
+  } = options;
+
+  if (!Number.isFinite(pixelCap) || pixelCap < 1) {
+    throw new Error('pixelCap must be a positive number.');
+  }
+
+  if (
+    !Number.isFinite(smoothingPasses) ||
+    smoothingPasses < 0 ||
+    !Number.isInteger(smoothingPasses)
+  ) {
+    throw new Error('smoothingPasses must be a nonnegative integer.');
+  }
+
+  if (
+    !Number.isFinite(simplificationTolerance) ||
+    simplificationTolerance < 0
+  ) {
+    throw new Error('simplificationTolerance must be zero or greater.');
+  }
+  if (!(file instanceof Blob)) {
+    throw new TypeError(
+      `Expected a File or Blob; received ${file?.constructor?.name ?? typeof file}`
+    );
+  }
   const image = await createImageBitmap(file);
 
-  // Thinning is computationally intensive, so limit the working image size.
-  const maxPixels = 300_000;
-  const scale = Math.min(
-    1,
-    Math.sqrt(maxPixels / (image.width * image.height))
-  );
-  const width = Math.max(1, Math.round(image.width * scale));
-  const height = Math.max(1, Math.round(image.height * scale));
+  try {
+    // Downscale only when the source exceeds the requested pixel cap.
+    const sourcePixels = image.width * image.height;
+    const scale = Math.min(1, Math.sqrt(pixelCap / sourcePixels));
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
 
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    image.close?.();
-    throw new Error('Could not create image canvas.');
-  }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Could not create image canvas.');
+    }
 
-  // Composite transparent images onto white before thresholding.
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(image, 0, 0, width, height);
-  image.close?.();
+    // Composite transparent images onto white before thresholding.
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(image, 0, 0, width, height);
 
-  const pixels = ctx.getImageData(0, 0, width, height).data;
-  const mask = new Uint8Array(width * height);
-  const threshold = 180;
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const mask = new Uint8Array(width * height);
+    const threshold = 180;
 
-  for (let i = 0; i < mask.length; i++) {
-    const p = i * 4;
-    const luminance =
-      0.2126 * pixels[p] +
-      0.7152 * pixels[p + 1] +
-      0.0722 * pixels[p + 2];
+    for (let i = 0; i < mask.length; i++) {
+      const p = i * 4;
+      const luminance =
+        0.2126 * pixels[p] +
+        0.7152 * pixels[p + 1] +
+        0.0722 * pixels[p + 2];
 
-    if (luminance < threshold) mask[i] = 1;
-  }
+      if (luminance < threshold) mask[i] = 1;
+    }
 
-  // Zhang–Suen thinning: repeatedly remove boundary pixels while
-  // preserving connectivity, until the strokes are approximately one pixel
-  // wide.
-  const at = (x, y) => mask[y * width + x];
+    // Zhang–Suen thinning: reduce dark strokes to a one-pixel skeleton.
+    const at = (x, y) => mask[y * width + x];
 
-  function thinPass(pass) {
-    const remove = [];
+    function thinPass(pass) {
+      const remove = [];
 
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        const i = y * width + x;
-        if (!mask[i]) continue;
+      for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+          const i = y * width + x;
+          if (!mask[i]) continue;
 
-        // Clockwise neighbors: N, NE, E, SE, S, SW, W, NW.
-        const p = [
-          at(x, y - 1),
-          at(x + 1, y - 1),
-          at(x + 1, y),
-          at(x + 1, y + 1),
-          at(x, y + 1),
-          at(x - 1, y + 1),
-          at(x - 1, y),
-          at(x - 1, y - 1)
-        ];
+          // Clockwise neighbors: N, NE, E, SE, S, SW, W, NW.
+          const p = [
+            at(x, y - 1),
+            at(x + 1, y - 1),
+            at(x + 1, y),
+            at(x + 1, y + 1),
+            at(x, y + 1),
+            at(x - 1, y + 1),
+            at(x - 1, y),
+            at(x - 1, y - 1)
+          ];
 
-        const count = p.reduce((sum, value) => sum + value, 0);
-        if (count < 2 || count > 6) continue;
+          const count = p.reduce((sum, value) => sum + value, 0);
+          if (count < 2 || count > 6) continue;
 
-        let transitions = 0;
-        for (let k = 0; k < 8; k++) {
-          if (p[k] === 0 && p[(k + 1) % 8] === 1) transitions++;
+          let transitions = 0;
+          for (let k = 0; k < 8; k++) {
+            if (p[k] === 0 && p[(k + 1) % 8] === 1) transitions++;
+          }
+          if (transitions !== 1) continue;
+
+          const n = p[0];
+          const e = p[2];
+          const s = p[4];
+          const w = p[6];
+
+          if (pass === 0) {
+            if (n * e * s !== 0) continue;
+            if (e * s * w !== 0) continue;
+          } else {
+            if (n * e * w !== 0) continue;
+            if (n * s * w !== 0) continue;
+          }
+
+          remove.push(i);
         }
-        if (transitions !== 1) continue;
+      }
 
-        const n = p[0], e = p[2], s = p[4], w = p[6];
+      for (const i of remove) mask[i] = 0;
+      return remove.length > 0;
+    }
 
-        if (pass === 0) {
-          if (n * e * s !== 0) continue;
-          if (e * s * w !== 0) continue;
-        } else {
-          if (n * e * w !== 0) continue;
-          if (n * s * w !== 0) continue;
+    let changed = true;
+    let iterations = 0;
+    const maxIterations = 100;
+
+    while (changed && iterations++ < maxIterations) {
+      changed = thinPass(0);
+      changed = thinPass(1) || changed;
+    }
+
+    if (changed) {
+      throw new Error(
+        'Image tracing took too long. Try a smaller or simpler image.'
+      );
+    }
+
+    // Build a graph from skeleton pixels. Suppress a diagonal connection
+    // when an orthogonal skeleton pixel already connects that corner.
+    const neighbors = new Map();
+    const directions = [
+      [-1, -1], [0, -1], [1, -1],
+      [-1,  0],           [1,  0],
+      [-1,  1], [0,  1], [1,  1]
+    ];
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const index = y * width + x;
+        if (!mask[index]) continue;
+
+        const list = [];
+
+        for (const [dx, dy] of directions) {
+          const nx = x + dx;
+          const ny = y + dy;
+
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+
+          const next = ny * width + nx;
+          if (!mask[next]) continue;
+
+          if (dx !== 0 && dy !== 0) {
+            const horizontal = y * width + nx;
+            const vertical = ny * width + x;
+            if (mask[horizontal] || mask[vertical]) continue;
+          }
+
+          list.push(next);
         }
 
-        remove.push(i);
+        neighbors.set(index, list);
       }
     }
 
-    for (const i of remove) mask[i] = 0;
-    return remove.length > 0;
-  }
-
-  let changed = true;
-  let iterations = 0;
-  const maxIterations = 100;
-
-  while (changed && iterations++ < maxIterations) {
-    changed = thinPass(0);
-    changed = thinPass(1) || changed;
-  }
-
-  if (changed) {
-    throw new Error(
-      'Image tracing took too long. Try a smaller or simpler image.'
-    );
-  }
-
-  // Build a graph from skeleton pixels. Suppress a diagonal connection when
-  // an orthogonal skeleton pixel already connects the same corner; this
-  // reduces false shortcuts at right-angle joins.
-  const neighbors = new Map();
-  const directions = [
-    [-1, -1], [0, -1], [1, -1],
-    [-1,  0],           [1,  0],
-    [-1,  1], [0,  1], [1,  1]
-  ];
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const index = y * width + x;
-      if (!mask[index]) continue;
-
-      const list = [];
-
-      for (const [dx, dy] of directions) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
-
-        const next = ny * width + nx;
-        if (!mask[next]) continue;
-
-        if (dx !== 0 && dy !== 0) {
-          const horizontal = y * width + nx;
-          const vertical = ny * width + x;
-          if (mask[horizontal] || mask[vertical]) continue;
-        }
-
-        list.push(next);
-      }
-
-      neighbors.set(index, list);
+    if (!neighbors.size) {
+      throw new Error(
+        'No dark outlines found. Try a darker image or adjust the threshold.'
+      );
     }
-  }
 
-  if (!neighbors.size) {
-    throw new Error(
-      'No dark outlines found. Try a darker image or adjust the threshold.'
-    );
-  }
+    const visitedEdges = new Set();
+    const edgeKey = (a, b) => (a < b ? `${a}:${b}` : `${b}:${a}`);
 
-  const visitedEdges = new Set();
-  const edgeKey = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+    function tracePath(start, firstNext) {
+      const points = [start];
+      let previous = start;
+      let current = firstNext;
+      visitedEdges.add(edgeKey(previous, current));
 
-  function tracePath(start, firstNext) {
-    const points = [start];
-    let previous = start;
-    let current = firstNext;
-    visitedEdges.add(edgeKey(previous, current));
+      let guard = 0;
 
-    let guard = 0;
-
-    while (guard++ <= neighbors.size + 1) {
-      points.push(current);
-
-      // Stop at endpoints and junctions.
-      const adjacent = neighbors.get(current) || [];
-      if (adjacent.length !== 2) break;
-
-      const next = adjacent[0] === previous ? adjacent[1] : adjacent[0];
-      const key = edgeKey(current, next);
-
-      if (visitedEdges.has(key)) break;
-
-      visitedEdges.add(key);
-      previous = current;
-      current = next;
-
-      if (current === start) {
+      while (guard++ <= neighbors.size + 1) {
         points.push(current);
-        break;
+
+        // Stop at endpoints and junctions.
+        const adjacent = neighbors.get(current) || [];
+        if (adjacent.length !== 2) break;
+
+        const next = adjacent[0] === previous ? adjacent[1] : adjacent[0];
+        const key = edgeKey(current, next);
+
+        if (visitedEdges.has(key)) break;
+
+        visitedEdges.add(key);
+        previous = current;
+        current = next;
+
+        if (current === start) {
+          points.push(current);
+          break;
+        }
+      }
+
+      return points;
+    }
+
+    const chains = [];
+
+    // First trace branches from endpoints and junctions.
+    for (const [index, adjacent] of neighbors) {
+      if (adjacent.length === 2) continue;
+
+      for (const next of adjacent) {
+        const key = edgeKey(index, next);
+        if (!visitedEdges.has(key)) {
+          chains.push(tracePath(index, next));
+        }
       }
     }
 
-    return points;
-  }
-
-  const chains = [];
-
-  // First trace branches from endpoints and junctions.
-  for (const [index, adjacent] of neighbors) {
-    if (adjacent.length === 2) continue;
-
-    for (const next of adjacent) {
-      const key = edgeKey(index, next);
-      if (!visitedEdges.has(key)) {
-        chains.push(tracePath(index, next));
+    // Then trace any remaining closed loops.
+    for (const [index, adjacent] of neighbors) {
+      for (const next of adjacent) {
+        const key = edgeKey(index, next);
+        if (!visitedEdges.has(key)) {
+          chains.push(tracePath(index, next));
+        }
       }
     }
-  }
 
-  // Then trace any remaining closed loops.
-  for (const [index, adjacent] of neighbors) {
-    for (const next of adjacent) {
-      const key = edgeKey(index, next);
-      if (!visitedEdges.has(key)) {
-        chains.push(tracePath(index, next));
+    function simplifyRdp(points, tolerancePx) {
+      if (points.length < 3 || tolerancePx <= 0) return points;
+
+      const toleranceSq = tolerancePx * tolerancePx;
+      const keep = new Uint8Array(points.length);
+      keep[0] = 1;
+      keep[points.length - 1] = 1;
+
+      const stack = [[0, points.length - 1]];
+
+      while (stack.length) {
+        const [first, last] = stack.pop();
+        const a = points[first];
+        const b = points[last];
+
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lengthSq = dx * dx + dy * dy;
+
+        let farthest = -1;
+        let maxDistanceSq = 0;
+
+        for (let i = first + 1; i < last; i++) {
+          const p = points[i];
+
+          let t = lengthSq === 0
+            ? 0
+            : ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq;
+
+          t = Math.max(0, Math.min(1, t));
+
+          const nearestX = a.x + t * dx;
+          const nearestY = a.y + t * dy;
+          const ex = p.x - nearestX;
+          const ey = p.y - nearestY;
+          const distanceSq = ex * ex + ey * ey;
+
+          if (distanceSq > maxDistanceSq) {
+            maxDistanceSq = distanceSq;
+            farthest = i;
+          }
+        }
+
+        if (farthest >= 0 && maxDistanceSq > toleranceSq) {
+          keep[farthest] = 1;
+          stack.push([first, farthest], [farthest, last]);
+        }
       }
-    }
-  }
 
-  function simplifyChain(indices) {
-    const points = indices.map(index => ({
-      x: (index % width) + 0.5,
-      y: Math.floor(index / width) + 0.5
-    }));
-
-    if (points.length < 3) return points;
-
-    const result = [points[0]];
-
-    for (let i = 1; i < points.length - 1; i++) {
-      const a = result[result.length - 1];
-      const b = points[i];
-      const c = points[i + 1];
-
-      const cross =
-        (b.x - a.x) * (c.y - b.y) -
-        (b.y - a.y) * (c.x - b.x);
-
-      if (Math.abs(cross) > 0.001) result.push(b);
+      return points.filter((_, i) => keep[i]);
     }
 
-    result.push(points[points.length - 1]);
-    return result;
+    function simplifyChain(indices) {
+      let points = indices.map(index => ({
+        x: (index % width) + 0.5,
+        y: Math.floor(index / width) + 0.5
+      }));
+
+      if (points.length < 3) return points;
+
+      // Light weighted smoothing. Endpoints remain fixed, which helps
+      // preserve joins where chains meet at skeleton junctions.
+      for (let pass = 0; pass < smoothingPasses; pass++) {
+        const smoothed = [points[0]];
+
+        for (let i = 1; i < points.length - 1; i++) {
+          const previous = points[i - 1];
+          const current = points[i];
+          const next = points[i + 1];
+
+          smoothed.push({
+            x: (previous.x + 2 * current.x + next.x) / 4,
+            y: (previous.y + 2 * current.y + next.y) / 4
+          });
+        }
+
+        smoothed.push(points[points.length - 1]);
+        points = smoothed;
+      }
+
+      /*
+       * Previous simplifier: remove exactly collinear points.
+       * Keep this here temporarily for comparison with the smoothing +
+       * RDP method above. It does not remove most raster stair-steps.
+       *
+       * const result = [points[0]];
+       * for (let i = 1; i < points.length - 1; i++) {
+       *   const a = result[result.length - 1];
+       *   const b = points[i];
+       *   const c = points[i + 1];
+       *   const cross =
+       *     (b.x - a.x) * (c.y - b.y) -
+       *     (b.y - a.y) * (c.x - b.x);
+       *   if (Math.abs(cross) > 0.001) result.push(b);
+       * }
+       * result.push(points[points.length - 1]);
+       * return result;
+       */
+
+      return simplifyRdp(points, simplificationTolerance);
+    }
+
+    const pathElements = [];
+
+    for (const chain of chains) {
+      const points = simplifyChain(chain);
+      if (points.length < 2) continue;
+
+      const d = points
+        .map((point, index) =>
+          `${index === 0 ? 'M' : 'L'}${point.x} ${point.y}`
+        )
+        .join(' ');
+
+      pathElements.push(`<path d="${d}"/>`);
+    }
+
+    if (!pathElements.length) {
+      throw new Error('Could not trace any image lines.');
+    }
+
+    const svgText =
+      `<svg xmlns="http://www.w3.org/2000/svg" ` +
+      `width="${width}" height="${height}" ` +
+      `viewBox="0 0 ${width} ${height}">` +
+      `<g fill="none" stroke="#000" stroke-width="1">` +
+      pathElements.join('') +
+      `</g></svg>`;
+
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+
+    return new File(
+      [svgText],
+      `${baseName}-centerline.svg`,
+      { type: 'image/svg+xml' }
+    );
+  } finally {
+    image.close?.();
   }
-
-  const pathElements = [];
-
-  for (const chain of chains) {
-    const points = simplifyChain(chain);
-    if (points.length < 2) continue;
-
-    const d = points
-      .map((point, index) =>
-        `${index === 0 ? 'M' : 'L'}${point.x} ${point.y}`
-      )
-      .join(' ');
-
-    pathElements.push(`<path d="${d}"/>`);
-  }
-
-  if (!pathElements.length) {
-    throw new Error('Could not trace any image lines.');
-  }
-
-  const svgText =
-    `<svg xmlns="http://www.w3.org/2000/svg" ` +
-    `width="${width}" height="${height}" ` +
-    `viewBox="0 0 ${width} ${height}">` +
-    `<g fill="none" stroke="#000" stroke-width="1">` +
-    pathElements.join('') +
-    `</g></svg>`;
-
-  const baseName = file.name.replace(/\.[^.]+$/, '');
-  return new File(
-    [svgText],
-    `${baseName}-centerline.svg`,
-    { type: 'image/svg+xml' }
-  );
 }
+
 
 
 function isRasterImage(file) {
@@ -1346,6 +1767,18 @@ function isRasterImage(file) {
     /\.(png|jpe?g)$/i.test(file.name);
 }
 
+function saveGeneratedSvg() {
+  if (!generatedSvgFile) return;
+
+  const url = URL.createObjectURL(generatedSvgFile);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'traced-image.svg';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 async function generateSvgGcode(switchToGCodeTab = false) {
   const input = document.getElementById('svgFile');
@@ -1357,20 +1790,39 @@ async function generateSvgGcode(switchToGCodeTab = false) {
     return;
   }
 
-  let file;
 
-  try {
-    if (isRasterImage(selectedFile)) {
-      message.textContent = 'Tracing image…';
-      file = await rasterFileToSvg(selectedFile);
-    } else {
-      file = selectedFile;
-    }
-  } catch (error) {
-    message.textContent = 'Image conversion failed: ' + error.message;
-    log('Image conversion failed: ' + error.message);
-    return;
+ let file;
+
+try {
+  generatedSvgFile = null;
+  document.getElementById('saveSvgButton').disabled = true;
+
+  if (isRasterImage(selectedFile)) {
+    message.textContent = 'Tracing image…';
+
+    file = await rasterFileToSvg(selectedFile, {
+      pixelCap: 600_000,
+      smoothingPasses: 2,
+      simplificationTolerance: 0.7
+    });
+
+    generatedSvgFile = file;
+    document.getElementById('saveSvgButton').disabled = false;
+  } else {
+    file = selectedFile;
   }
+
+
+} catch (error) {
+  console.error('Image conversion failed:', error);
+  console.error('Stack:', error?.stack);
+
+  message.textContent =
+    'Image conversion failed: ' + (error?.message ?? String(error));
+
+  log('Image conversion failed: ' + (error?.message ?? String(error)));
+  return;
+}
 
   if (!saveDrawingFeedRate()) return;
 

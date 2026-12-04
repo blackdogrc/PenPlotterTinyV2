@@ -71,7 +71,7 @@ public:
     float feedMmMin;
   };
 
-  static constexpr uint8_t PLANNER_CAPACITY = 16;
+
 
   PlannedMove planner_[PLANNER_CAPACITY];
   uint8_t plannerHead_ = 0;

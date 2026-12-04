@@ -358,13 +358,15 @@ pre{white-space:pre-wrap;background:#eee;padding:10px;max-height:180px;overflow:
   <p>
     <label>
       Width (mm):
-      <input id="svgWidth" type="number" min="1" value="80" step="1">
+      <input id="svgWidth" type="number" min="1" value="200" step="1">
     </label>
     <label>
       Height (mm):
-      <input id="svgHeight" type="number" min="1" value="80" step="1">
+      <input id="svgHeight" type="number" min="1" value="200" step="1">
     </label>
     <span id="svgBedLimit"></span>
+  <button id="saveSvgButton" type="button" disabled
+onclick="saveGeneratedSvg()">Save SVG</button>
   </p>
 
   <p>

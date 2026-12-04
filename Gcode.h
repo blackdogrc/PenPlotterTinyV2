@@ -88,7 +88,7 @@ const String& peekTextQueue() const;
 bool isMotionLine(const String& line) const;
 void processNextLine();
 
-  static constexpr uint8_t QUEUE_SIZE = 24;
+  
 
   struct Entry {
     String text;

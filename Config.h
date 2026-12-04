@@ -93,3 +93,8 @@ constexpr char WIFI_PASSWORD[] = "ferg1234";
 
 // Prevent USB and web commands from controlling the plotter simultaneously.
 constexpr bool CONTROL_SOURCE_LOCKING_ENABLED = true;
+
+//GCODE 24
+static constexpr uint8_t QUEUE_SIZE = 50;
+//motion 16
+static constexpr uint8_t PLANNER_CAPACITY = 32;
