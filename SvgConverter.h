@@ -414,7 +414,15 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
 
         if (!Number.isFinite(length) || length <= 0) continue;
 
-     const mmPerSvgUnitX = physicalW / vb.w * scale;
+        // Limit sampling to at most 3000 steps for each shape.  over samples straight, undersamples curves.
+       // const steps = Math.max(1, Math.min(3000, Math.ceil(length / 2)));  
+      //Better: 
+
+      //This should be parameritized
+      const maxSampleSpacingMm = 0.2;
+      //end param
+
+           const mmPerSvgUnitX = physicalW / vb.w * scale;
       const mmPerSvgUnitY = physicalH / vb.h * scale;
       const plottedMmPerSvgUnit = Math.max(
         mmPerSvgUnitX,
