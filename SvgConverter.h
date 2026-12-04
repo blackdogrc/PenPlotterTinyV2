@@ -416,11 +416,25 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
         // Limit sampling to at most 3000 steps for each shape.  over samples straight, undersamples curves.
        // const steps = Math.max(1, Math.min(3000, Math.ceil(length / 2)));  
       //Better: 
-        const maxSampleSpacingMm = 0.2; // tune for the plotter
-        const steps = Math.max(
-          1,
-          Math.min(10000, Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm))
-        );
+
+      //This should be parameritized
+      const maxSampleSpacingMm = 0.2;
+      //end param
+
+           const mmPerSvgUnitX = physicalW / vb.w * scale;
+      const mmPerSvgUnitY = physicalH / vb.h * scale;
+      const plottedMmPerSvgUnit = Math.max(
+        mmPerSvgUnitX,
+        mmPerSvgUnitY
+      );
+
+      const steps = Math.max(
+        1,
+        Math.min(
+          10000,
+          Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm)
+        )
+      );
 
         const points = [];
         const shapeMatrix = shape.getScreenCTM();

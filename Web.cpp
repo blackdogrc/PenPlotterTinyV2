@@ -48,12 +48,15 @@ static String jsonEscape(const String& input) {
 
   return output;
 }
-static const char PAGE[] PROGMEM = R"HTML(
+static const char PAGE[] PROGMEM =
+R"HTML(
 <!doctype html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FergoPlotter</title>
+<title>FergoPlotter )HTML"
+APP_VERSION
+R"HTML(</title>
 <style>
 body{font:16px system-ui;max-width:900px;margin:18px auto;padding:0 12px}
 nav button,button{font-size:16px;padding:9px 12px;margin:3px}
@@ -236,7 +239,9 @@ pre{white-space:pre-wrap;background:#eee;padding:10px;max-height:180px;overflow:
 </head>
 <body>
 
-<h2>FergoPlotter v1.1</h2>
+<h2>FergoPlotter V)HTML"
+APP_VERSION
+R"HTML(</h2>
 
 <nav>
   <button onclick="showTab('jog')">Jog</button>
@@ -467,7 +472,7 @@ onclick="saveGeneratedSvg()">Save SVG</button>
 )HTML";
 
 static const char HELP_TEXT[] =
-  "# FergoPlotter v1.1\n"
+   "# FergoPlotter " APP_VERSION "\n"
   "## Movement\n"
   "- `G0` / `G1`: XY movement\n"
   "- `G20`: select inches\n"
