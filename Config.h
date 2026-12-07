@@ -56,7 +56,7 @@ constexpr long BEDSIZE_Y = 100;  // mm
 // Conservative starting values for testing, not final performance limits.
 constexpr float MAX_FEED_MM_MIN = 2000.0f;
 constexpr float HOMING_FEED_MM_MIN = 400.0f;
-constexpr float MAX_ACCELERATION_MM_S2 = 300.0f;  // steps/s^2
+constexpr float MAX_ACCELERATION_MM_S2 = 300.0f;  // mm/s^2
 constexpr long HOMING_MAX_SEEK_STEPS_X = lroundf(BEDSIZE_X * X_STEPS_PER_MM);
 constexpr long HOMING_MAX_SEEK_STEPS_Y = lroundf(BEDSIZE_Y * Y_STEPS_PER_MM);
 constexpr long HOMING_CHUNK_SIZE = 2*X_STEPS_PER_MM;  // steps; about 2 mm at 51 steps/mm
@@ -76,7 +76,7 @@ constexpr float Y_STEPS_PER_MM = 80.0f;
 constexpr long BEDSIZE_X = 240;
 constexpr long BEDSIZE_Y = 320;
 constexpr float MAX_FEED_MM_MIN = 7000.0f;
-constexpr float MAX_ACCELERATION_MM_S2 = 400.0f;  // steps/s^2
+constexpr float MAX_ACCELERATION_MM_S2 = 400.0f;  // mm/s^2
 constexpr float HOMING_FEED_MM_MIN = 1000.0f;              //not to fast homing speed.  it could slam into the end stop.
 constexpr float HOMING_CHUNK_SIZE = 10 * X_STEPS_PER_MM;            //1cm
 constexpr long HOMING_MAX_SEEK_STEPS_X = lroundf(BEDSIZE_X * X_STEPS_PER_MM);
@@ -107,5 +107,3 @@ constexpr bool CONTROL_SOURCE_LOCKING_ENABLED = true;
 static constexpr uint8_t QUEUE_SIZE = 24;
 //motion 16
 static constexpr uint8_t PLANNER_CAPACITY = 16;
-
-
