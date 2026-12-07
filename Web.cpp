@@ -465,6 +465,15 @@ onclick="saveGeneratedSvg()">Save SVG</button>
 <h3>Console</h3>
 <pre id="console">Ready</pre>
 
+//when you want to over-write the contents of the gcode.
+<dialog id="replaceDialog">
+  <button id="closeReplace" type="button" aria-label="Close dialog">X</button>
+
+  <p>The G-code editor is not empty. Save/download its contents before replacing it?</p>
+  <button id="cancelReplace" type="button">Overwrite</button>
+  <button id="saveNow" type="button">Save Now</button>
+</dialog>
+
 <script src="/svg-converter.js"></script>
 <script src="/app.js"></script>
 </body>

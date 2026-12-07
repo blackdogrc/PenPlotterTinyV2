@@ -50,8 +50,9 @@ public:
     return yMm_;
   }
   bool busy() const {
-    return busy_;
+    return busy_ || arcActive_;
   }
+
   const char* state() const {
     return busy_ ? "Run" : "Idle";
   }
@@ -76,7 +77,7 @@ public:
 
 float lastPlannedXmm_ = 0.0f;
 float lastPlannedYmm_ = 0.0f;
-float collinearToleranceMm_ = 0.01f;
+float collinearToleranceMm_ = 0.005f;
 
   PlannedMove planner_[PLANNER_CAPACITY];
   uint8_t plannerHead_ = 0;
@@ -95,7 +96,9 @@ float collinearToleranceMm_ = 0.01f;
     return yEndstopActiveLow_;
   }
   bool setEndstopPolarity(bool xActiveLow, bool yActiveLow);
-
+  bool startArc(float centerXmm, float centerYmm,
+                float endXmm, float endYmm,
+                bool clockwise, float feedMmMin);
 
 private:
   bool xEndstopActiveLow_ = X_ENDSTOP_ACTIVE_LOW_DEFAULT;
@@ -112,4 +115,28 @@ private:
   long pausedXTarget_ = 0;
   long pausedYTarget_ = 0;
   bool movePaused_ = false;
+    PlannedMove activeMove_{};
+  bool activeMoveValid_ = false;
+  bool pausedMoveValid_ = false;
+  uint32_t moveStartedMs_ = 0;
+
+  //arc support
+
+  void serviceArc();
+
+  bool arcActive_ = false;
+  bool arcClockwise_ = false;
+  float arcCenterXmm_ = 0.0f;
+  float arcCenterYmm_ = 0.0f;
+  float arcRadiusMm_ = 0.0f;
+  float arcStartAngle_ = 0.0f;
+  float arcSweepRad_ = 0.0f;
+  float arcLengthMm_ = 0.0f;
+  float arcDistanceMm_ = 0.0f;
+  float arcSpeedMmSec_ = 0.0f;
+  float arcMaxSpeedMmSec_ = 0.0f;
+  float arcEndXmm_ = 0.0f;
+  float arcEndYmm_ = 0.0f;
+  uint32_t arcLastUpdateUs_ = 0;
+
 };

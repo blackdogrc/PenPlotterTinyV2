@@ -12,6 +12,14 @@
 #define MOTOR_TYPE MOTOR_TYPE_NEMA17
 #define APP_VERSION "1.3.1"
 
+//GCode simplification with out loosing points.  
+#ifndef GCODE_ENABLE_RDP_SIMPLIFICATION
+#define GCODE_ENABLE_RDP_SIMPLIFICATION 1
+#endif
+
+#ifndef GCODE_RDP_TOLERANCE_MM
+#define GCODE_RDP_TOLERANCE_MM 0.005f
+#endif
 
 //End stops
 constexpr int X_MIN_PIN = 0;
@@ -47,8 +55,8 @@ constexpr long BEDSIZE_Y = 100;  // mm
 //Assume 28BYJ48, 20 tooth gear, GT2 belt.
 // Conservative starting values for testing, not final performance limits.
 constexpr float MAX_FEED_MM_MIN = 2000.0f;
-constexpr float HOMING_FEED_MM_MIN = 300.0f;
-constexpr float MAX_ACCELERATION_MM_S2 = 200.0f;  // steps/s^2
+constexpr float HOMING_FEED_MM_MIN = 400.0f;
+constexpr float MAX_ACCELERATION_MM_S2 = 300.0f;  // steps/s^2
 constexpr long HOMING_MAX_SEEK_STEPS_X = lroundf(BEDSIZE_X * X_STEPS_PER_MM);
 constexpr long HOMING_MAX_SEEK_STEPS_Y = lroundf(BEDSIZE_Y * Y_STEPS_PER_MM);
 constexpr long HOMING_CHUNK_SIZE = 2*X_STEPS_PER_MM;  // steps; about 2 mm at 51 steps/mm
@@ -96,7 +104,8 @@ constexpr char WIFI_PASSWORD[] = "ferg1234";
 constexpr bool CONTROL_SOURCE_LOCKING_ENABLED = true;
 
 //GCODE 24
-static constexpr uint8_t QUEUE_SIZE = 50;
+static constexpr uint8_t QUEUE_SIZE = 24;
 //motion 16
-static constexpr uint8_t PLANNER_CAPACITY = 32;
+static constexpr uint8_t PLANNER_CAPACITY = 16;
+
 

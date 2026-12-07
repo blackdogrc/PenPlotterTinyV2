@@ -5,12 +5,16 @@
 #include "Config.h"
 #include <math.h>
 #include "Debugger.h"
+#include <vector>
+#include <utility>
+#include <algorithm>
 
 #include <ctype.h>
 #include <stdlib.h>
 
 void Gcode::startJob() {
   motion_.clearPlanner();
+  resetStrokeBuffer();  
 
   plannedX_ = motion_.x();
   plannedY_ = motion_.y();
@@ -197,7 +201,8 @@ void Gcode::setOwnershipLockEnabled(bool enabled) {
 
 
 bool Gcode::busy() const {
-  return count_ > 0 || motion_.busy() || endPending_;
+ return count_ > 0 || motion_.busy() ||
+       endPending_ || strokeActive_;
 }
 
 bool Gcode::pause() {
@@ -271,8 +276,8 @@ bool Gcode::isMotionLine(const String& line) const {
     ++i;
   }
 
-  // Only G0/G00 and G1/G01 are queued motion moves.
-  if (code != 0 && code != 1) return false;
+ // G0/G00, G1/G01, G2/G02, and G3/G03 are motion commands.
+  if (code != 0 && code != 1 && code != 2 && code != 3) return false;
 
   // Reject codes such as G10 or G1.1.
   if (i < line.length() &&
@@ -312,17 +317,29 @@ void Gcode::service() {
   if (ownershipLockEnabled_ && owner_ != NONE && count_ == 0 && !motion_.busy() && !endPending_ && millis() - lastActivityMs_ >= 2000) {
     owner_ = NONE;
   }
+#if GCODE_ENABLE_RDP_SIMPLIFICATION
+  if (strokeActive_ &&
+      (count_ == 0 || shouldFlushStrokeBefore(peekTextQueue()))) {
+    if (!flushStroke()) return;
+  }
+#endif
 
   if (motion_.busy()) {
     if (textQueueEmpty()) return;
 
     const String& nextLine = peekTextQueue();
+    // Arcs start only when the preceding planner moves have completed.
+    if (hasCode(nextLine, "G2") || hasCode(nextLine, "G3")) return;
+
+#if GCODE_ENABLE_RDP_SIMPLIFICATION
+    // Let the current stroke finish before executing a boundary command
+    // that may change the pen state or motion settings.
+    if (shouldFlushStrokeBefore(nextLine)) return;
+#endif
 
     if (!isMotionLine(nextLine)) return;
     if (motion_.plannerFull()) return;
 
-    // Now remove this line and parse/enqueue it.
-    // Do not remove it before confirming there's planner capacity.
     processNextLine();
     return;
   }
@@ -429,12 +446,61 @@ bool Gcode::executeLine(const String& input) {
   if (wordValue(line, 'F', value) && value > 0) {
     feed_ = value;
   }
+  /*
+  HOME
+  */
+if (hasCode(line, "G28")) {
+  if (!motion_.home()) return false;
 
-  if (hasCode(line, "G28")) return motion_.home();
+  plannedX_ = motion_.x();
+  plannedY_ = motion_.y();
+  plannedPositionValid_ = true;
+  return true;
+}
+
 
   if (wordValue(line, 'Z', value)) {
     motion_.pen(value > 0);
   }
+    const bool clockwiseArc = hasCode(line, "G2");
+  const bool counterclockwiseArc = hasCode(line, "G3");
+
+  if (clockwiseArc || counterclockwiseArc) {
+    float endX = plannedX_;
+    float endY = plannedY_;
+    float iOffset = 0.0f;
+    float jOffset = 0.0f;
+    bool hasI = false;
+    bool hasJ = false;
+
+    const float scale = inches_ ? 25.4f : 1.0f;
+
+    if (wordValue(line, 'X', value)) {
+      endX = absolute_ ? value * scale : plannedX_ + value * scale;
+    }
+    if (wordValue(line, 'Y', value)) {
+      endY = absolute_ ? value * scale : plannedY_ + value * scale;
+    }
+    hasI = wordValue(line, 'I', iOffset);
+    hasJ = wordValue(line, 'J', jOffset);
+
+    if (!hasI && !hasJ) return false;
+
+    const float centerX = plannedX_ + (hasI ? iOffset * scale : 0.0f);
+    const float centerY = plannedY_ + (hasJ ? jOffset * scale : 0.0f);
+    const float arcFeed = feed_ * scale;
+
+    if (!motion_.startArc(centerX, centerY, endX, endY,
+                          clockwiseArc, arcFeed)) {
+      return false;
+    }
+
+    plannedX_ = endX;
+    plannedY_ = endY;
+    plannedPositionValid_ = true;
+    return true;
+  }
+
 
   // G92 sets the current coordinate without moving.
   if (hasCode(line, "G92")) {
@@ -446,6 +512,10 @@ bool Gcode::executeLine(const String& input) {
     if (wordValue(line, 'Y', value)) y = value * scale;
 
     motion_.setPosition(x, y);
+    plannedX_ = motion_.x();
+    plannedY_ = motion_.y();
+    plannedPositionValid_ = true;
+
     return true;
   }
 
@@ -454,8 +524,8 @@ bool Gcode::executeLine(const String& input) {
 
   if (!rapidMove && !linearMove) return true;
 
-  float x = motion_.x();
-  float y = motion_.y();
+ float x = plannedX_;
+float y = plannedY_;
   const float scale = inches_ ? 25.4f : 1.0f;
 
   if (wordValue(line, 'X', value)) {
@@ -471,13 +541,32 @@ bool Gcode::executeLine(const String& input) {
   // G1 uses the explicit or modal F value.
   const float requestedFeed =
     rapidMove ? MAX_FEED_MM_MIN : feed_ * scale;
+#if GCODE_ENABLE_RDP_SIMPLIFICATION
+  if (linearMove && !motion_.penUp()) {
+    if (!strokeActive_) {
+      strokePoints_.clear();
+      strokeFlushPoints_.clear();
+      strokeFlushIndex_ = 0;
 
+      // Preserve the stroke's starting point, then capture each G1 endpoint.
+      strokePoints_.push_back({plannedX_, plannedY_});
+      strokeFeedMmMin_ = requestedFeed;
+      strokeActive_ = true;
+    }
+
+    strokePoints_.push_back({x, y});
+    plannedX_ = x;
+    plannedY_ = y;
+    return true;
+  }
+#endif
   if (!motion_.enqueuePlannedMove(x, y, requestedFeed)) {
     return false;
   }
 
   plannedX_ = x;
   plannedY_ = y;
+  
   return true;
 }
 
@@ -532,9 +621,11 @@ String Gcode::settings() const {
 
   return result;
 }
-static bool isActionableUsbCommand(const String& line) {
-  // Commands that can initiate movement or change the pen state.
-  return hasCode(line, "G0") || hasCode(line, "G1") || hasCode(line, "G28") || hasCode(line, "M3") || hasCode(line, "M4") || hasCode(line, "M5") || hasCode(line, "M9") || line.indexOf('Z') >= 0;
+bool Gcode::isActionableUsbCommand(const String& line) {
+  return hasCode(line, "G0") || hasCode(line, "G1") ||
+         hasCode(line, "G28") || hasCode(line, "M3") ||
+         hasCode(line, "M4") || hasCode(line, "M5") ||
+         hasCode(line, "M9") || line.indexOf('Z') >= 0;
 }
 
 void Gcode::resetCheckpoint() {
@@ -559,3 +650,156 @@ String Gcode::checkpointJson() const {
 
   return result;
 }
+
+// struct Point {
+//   float x;
+//   float y;
+// };
+
+static double pointSegmentDistanceSquared(
+    const GcodePoint& p,
+    const GcodePoint& a,
+    const GcodePoint& b)
+{
+  const double dx = static_cast<double>(b.x) - a.x;
+  const double dy = static_cast<double>(b.y) - a.y;
+  const double lengthSquared = dx * dx + dy * dy;
+
+  if (lengthSquared == 0.0) {
+    const double px = static_cast<double>(p.x) - a.x;
+    const double py = static_cast<double>(p.y) - a.y;
+    return px * px + py * py;
+  }
+
+  double t =
+      ((static_cast<double>(p.x) - a.x) * dx +
+       (static_cast<double>(p.y) - a.y) * dy) / lengthSquared;
+
+  t = std::max(0.0, std::min(1.0, t));
+
+  const double ex = static_cast<double>(p.x) -
+                    (static_cast<double>(a.x) + t * dx);
+  const double ey = static_cast<double>(p.y) -
+                    (static_cast<double>(a.y) + t * dy);
+
+  return ex * ex + ey * ey;
+}
+
+static std::vector<GcodePoint> simplifyRdp(
+    const std::vector<GcodePoint>& points, float toleranceMm)
+{
+  if (points.size() <= 2 || toleranceMm <= 0.0f) {
+    return points;
+  }
+
+  std::vector<bool> keep(points.size(), false);
+  keep[0] = true;
+  keep[points.size() - 1] = true;
+
+  std::vector<std::pair<size_t, size_t> > ranges;
+  ranges.push_back(std::make_pair(0, points.size() - 1));
+
+  const double toleranceSquared =
+      static_cast<double>(toleranceMm) * toleranceMm;
+
+  while (!ranges.empty()) {
+    const std::pair<size_t, size_t> range = ranges.back();
+    ranges.pop_back();
+
+    const size_t first = range.first;
+    const size_t last = range.second;
+
+    double greatestDistanceSquared = -1.0;
+    size_t greatestIndex = first;
+
+    for (size_t i = first + 1; i < last; ++i) {
+      const double distanceSquared = pointSegmentDistanceSquared(
+          points[i], points[first], points[last]);
+
+      if (distanceSquared > greatestDistanceSquared) {
+        greatestDistanceSquared = distanceSquared;
+        greatestIndex = i;
+      }
+    }
+
+    if (greatestDistanceSquared > toleranceSquared) {
+      keep[greatestIndex] = true;
+      ranges.push_back(std::make_pair(first, greatestIndex));
+      ranges.push_back(std::make_pair(greatestIndex, last));
+    }
+  }
+
+  std::vector<GcodePoint> result;
+  result.reserve(points.size());
+
+  for (size_t i = 0; i < points.size(); ++i) {
+    if (keep[i]) {
+      result.push_back(points[i]);
+    }
+  }
+
+  return result;
+}
+
+bool Gcode::shouldFlushStrokeBefore(const String& line) const {
+  if (!isMotionLine(line) || hasCode(line, "G0")) return true;
+
+  float value;
+ if (hasCode(line, "G2") || hasCode(line, "G3") ||
+      hasCode(line, "G28") || hasCode(line, "G92") ||
+      hasCode(line, "M3")  || hasCode(line, "M4")  ||
+      hasCode(line, "M5")  || hasCode(line, "M9")  ||
+      hasCode(line, "G20") || hasCode(line, "G21") ||
+      hasCode(line, "G90") || hasCode(line, "G91") ||
+      wordValue(line, 'Z', value)) {
+    return true;
+  }
+
+  // An explicit feed word ends the current stroke, even if unchanged.
+  return wordValue(line, 'F', value);
+}
+
+
+bool Gcode::flushStroke() {
+  if (!strokeActive_) return true;
+
+  // An active stroke contains at least its start point. Prepare the output
+  // only once, so a retry after planner-full resumes at the saved index.
+  if (strokeFlushPoints_.empty()) {
+    strokeFlushPoints_ =
+        simplifyRdp(strokePoints_, GCODE_RDP_TOLERANCE_MM);
+
+    // Skip the first point: it is the stroke's already-planned start.
+    strokeFlushIndex_ = strokeFlushPoints_.size() > 1 ? 1 : 0;
+  }
+
+  while (strokeFlushIndex_ < strokeFlushPoints_.size()) {
+    const GcodePoint& point = strokeFlushPoints_[strokeFlushIndex_];
+
+    if (!motion_.enqueuePlannedMove(
+            point.x, point.y, strokeFeedMmMin_)) {
+      return false;  // Keep output and index for the next service call.
+    }
+
+    plannedX_ = point.x;
+    plannedY_ = point.y;
+    ++strokeFlushIndex_;
+  }
+
+  resetStrokeBuffer();
+  return true;
+}
+
+
+
+void Gcode::resetStrokeBuffer() {
+  strokePoints_.clear();
+  strokeFlushPoints_.clear();
+  strokeFlushIndex_ = 0;
+  strokeFeedMmMin_ = 0.0f;
+  strokeActive_ = false;
+}
+
+
+
+

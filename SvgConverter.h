@@ -1,18 +1,15 @@
 static const char SVG_CONVERTER_JS[] PROGMEM = R"SVGJS(
 class SvgConverter {
   static NS = 'http://www.w3.org/2000/svg';
-  //DRAWING TECHNIQUES
   static TOP_TO_BOTTOM = 'TOP_TO_BOTTOM';
   static NEAREST_NEIGHBOR = 'NEAREST_NEIGHBOR';
 
   static numberWithUnit(value, fallback) {
     if (!value) return fallback;
-
     const m = String(value).trim().match(
       /^([+-]?(?:\d+\.?\d*|\.\d+))(mm|cm|in|px|pt|pc)?$/i
     );
     if (!m) return fallback;
-
     const n = Number(m[1]);
     switch ((m[2] || '').toLowerCase()) {
       case 'cm': return n * 10;
@@ -20,7 +17,7 @@ class SvgConverter {
       case 'px': return n * 25.4 / 96;
       case 'pt': return n * 25.4 / 72;
       case 'pc': return n * 25.4 / 6;
-      default:   return n; // mm or unitless
+      default: return n;
     }
   }
 
@@ -37,9 +34,7 @@ class SvgConverter {
         if (q[i] < 0) return null;
         continue;
       }
-
       const r = q[i] / p[i];
-
       if (p[i] < 0) {
         if (r > t1) return null;
         if (r > t0) t0 = r;
@@ -54,9 +49,66 @@ class SvgConverter {
       { x: a.x + t1 * dx, y: a.y + t1 * dy }
     ];
   }
+static joinContinuousSegments(lines) {
+  const result = [];
+  let previousEnd = null;
 
-  // Iterative Ramer–Douglas–Peucker simplification.
-  // Points and tolerance are in plotted millimeters.
+  const parseXY = (line, command) => {
+    const match = line.match(
+      new RegExp(
+        '^' + command +
+        '\\s+X([-+]?\\d+(?:\\.\\d+)?)' +
+        '\\s+Y([-+]?\\d+(?:\\.\\d+)?)\\s*$'
+      )
+    );
+
+    return match
+      ? { x: Number(match[1]), y: Number(match[2]) }
+      : null;
+  };
+
+  // The G-code coordinates are emitted to three decimal places. Join only
+  // when those emitted coordinates are exactly the same.
+  const samePoint = (a, b) => a.x === b.x && a.y === b.y;
+
+  for (let i = 0; i < lines.length;) {
+    // A completed path followed by a rapid-to-start, pen-down, and first
+    // drawing move can be joined if its start equals the previous endpoint.
+    if (
+      lines[i] === 'M5' &&
+      i + 3 < lines.length &&
+      lines[i + 2] === 'M3'
+    ) {
+      const start = parseXY(lines[i + 1], 'G0');
+      const firstMove = parseXY(lines[i + 3], 'G1');
+
+      if (start && firstMove && previousEnd && samePoint(previousEnd, start)) {
+        // Omit M5, G0, and M3. The next G1 starts exactly at the current
+        // position, so it continues the same drawn geometry.
+        result.push(lines[i + 3]);
+        previousEnd = firstMove;
+        i += 4;
+        continue;
+      }
+    }
+
+    const g1End = parseXY(lines[i], 'G1');
+    result.push(lines[i]);
+
+    if (g1End) {
+      previousEnd = g1End;
+    } else if (lines[i] !== 'M5') {
+      // Keep the previous endpoint across M5 so the following path can be
+      // considered for joining. Other commands break the sequence.
+      previousEnd = null;
+    }
+
+    i++;
+  }
+
+  return result;
+}
+
   static simplifyPolyline(points, tolerance = 0.15) {
     if (points.length < 3 || tolerance <= 0) return points;
 
@@ -64,7 +116,6 @@ class SvgConverter {
     const keep = new Uint8Array(points.length);
     keep[0] = 1;
     keep[points.length - 1] = 1;
-
     const stack = [[0, points.length - 1]];
 
     while (stack.length) {
@@ -74,24 +125,20 @@ class SvgConverter {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const lengthSq = dx * dx + dy * dy;
-
       let maxDistanceSq = 0;
       let farthest = -1;
 
       for (let i = first + 1; i < last; i++) {
         const p = points[i];
-
         let t = lengthSq === 0
           ? 0
           : ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq;
-
         t = Math.max(0, Math.min(1, t));
 
         const nearestX = a.x + t * dx;
         const nearestY = a.y + t * dy;
         const distanceSq =
-          (p.x - nearestX) * (p.x - nearestX) +
-          (p.y - nearestY) * (p.y - nearestY);
+          (p.x - nearestX) ** 2 + (p.y - nearestY) ** 2;
 
         if (distanceSq > maxDistanceSq) {
           maxDistanceSq = distanceSq;
@@ -108,7 +155,6 @@ class SvgConverter {
     return points.filter((_, i) => keep[i]);
   }
 
-  // Remove redundant points along straight horizontal or vertical runs.
   static simplifyAxisAligned(points) {
     if (points.length < 3) return points;
 
@@ -121,21 +167,14 @@ class SvgConverter {
       if (result.length >= 2) {
         const a = result[result.length - 2];
         const b = result[result.length - 1];
-
-        const ax = rounded(a.x);
-        const ay = rounded(a.y);
-        const bx = rounded(b.x);
-        const by = rounded(b.y);
-        const cx = rounded(next.x);
-        const cy = rounded(next.y);
+        const ax = rounded(a.x), ay = rounded(a.y);
+        const bx = rounded(b.x), by = rounded(b.y);
+        const cx = rounded(next.x), cy = rounded(next.y);
 
         const horizontal =
-          ay === by && by === cy &&
-          (bx - ax) * (cx - bx) >= 0;
-
+          ay === by && by === cy && (bx - ax) * (cx - bx) >= 0;
         const vertical =
-          ax === bx && bx === cx &&
-          (by - ay) * (cy - by) >= 0;
+          ax === bx && bx === cx && (by - ay) * (cy - by) >= 0;
 
         if (horizontal || vertical) {
           result[result.length - 1] = next;
@@ -149,132 +188,211 @@ class SvgConverter {
     return result;
   }
 
-  // Join adjacent segment blocks when their endpoints meet.
-  static joinContinuousSegments(lines) {
-    const result = [];
-    let previousEnd = null;
+  static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
+    const remaining = paths.filter(points => points.length > 0);
+    const ordered = [];
+    let current = start;
 
-    const parseXY = (line, command) => {
-      const match = line.match(
-        new RegExp(
-          '^' + command +
-          '\\s+X([-+]?\\d+(?:\\.\\d+)?)' +
-          '\\s+Y([-+]?\\d+(?:\\.\\d+)?)\\b'
-        )
-      );
+    while (remaining.length) {
+      let bestIndex = -1;
+      let bestReverse = false;
+      let bestDistanceSq = Infinity;
 
-      return match
-        ? { x: Number(match[1]), y: Number(match[2]) }
-        : null;
-    };
+      for (let i = 0; i < remaining.length; i++) {
+        const points = remaining[i];
+        const first = points[0];
+        const last = points[points.length - 1];
+        const firstDistanceSq =
+          (first.x - current.x) ** 2 + (first.y - current.y) ** 2;
+        const lastDistanceSq =
+          (last.x - current.x) ** 2 + (last.y - current.y) ** 2;
 
-    const samePoint = (a, b) =>
-      Math.abs(a.x - b.x) <= 0.001 &&
-      Math.abs(a.y - b.y) <= 0.001;
+        if (firstDistanceSq < bestDistanceSq) {
+          bestIndex = i;
+          bestReverse = false;
+          bestDistanceSq = firstDistanceSq;
+        }
 
-    for (let i = 0; i < lines.length;) {
-      if (
-        lines[i] === 'M5' &&
-        i + 3 < lines.length &&
-        lines[i + 2] === 'M3'
-      ) {
-        const start = parseXY(lines[i + 1], 'G0');
-        const end = parseXY(lines[i + 3], 'G1');
+        const closed =
+          Math.hypot(first.x - last.x, first.y - last.y) < 0.001;
 
-        if (start && end) {
-          if (previousEnd && samePoint(previousEnd, start)) {
-            result.push(lines[i + 3]);
-          } else {
-            result.push(
-              lines[i],
-              lines[i + 1],
-              lines[i + 2],
-              lines[i + 3]
-            );
-          }
-
-          previousEnd = end;
-          i += 4;
-          continue;
+        if (!closed && lastDistanceSq < bestDistanceSq) {
+          bestIndex = i;
+          bestReverse = true;
+          bestDistanceSq = lastDistanceSq;
         }
       }
 
-      result.push(lines[i]);
-      previousEnd = null;
-      i++;
+      const [points] = remaining.splice(bestIndex, 1);
+      const chosen = bestReverse ? [...points].reverse() : points;
+      ordered.push(chosen);
+      current = chosen[chosen.length - 1];
     }
 
-    return result;
+    return ordered;
   }
-static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
-  const remaining = paths
-    .map(points => points)
-    .filter(points => points.length > 0);
 
-  const ordered = [];
-  let current = start;
+  // Return the longest circular run starting at `start` that stays within
+  // the configured radial error. G-code Y is Cartesian-up; SVG Y is down,
+  // so a positive SVG-angle sweep corresponds to G2.
+  static fitArc(points, start, tolerance) {
+    const circleThrough = (a, b, c) => {
+      const d = 2 * (
+        a.x * (b.y - c.y) +
+        b.x * (c.y - a.y) +
+        c.x * (a.y - b.y)
+      );
+      if (Math.abs(d) < 1e-9) return null;
 
-  while (remaining.length) {
-    let bestIndex = -1;
-    let bestReverse = false;
-    let bestDistanceSq = Infinity;
+      const aa = a.x * a.x + a.y * a.y;
+      const bb = b.x * b.x + b.y * b.y;
+      const cc = c.x * c.x + c.y * c.y;
+      const x = (
+        aa * (b.y - c.y) + bb * (c.y - a.y) + cc * (a.y - b.y)
+      ) / d;
+      const y = (
+        aa * (c.x - b.x) + bb * (a.x - c.x) + cc * (b.x - a.x)
+      ) / d;
 
-    for (let i = 0; i < remaining.length; i++) {
-      const points = remaining[i];
-      const first = points[0];
-      const last = points[points.length - 1];
+      return { x, y, r: Math.hypot(a.x - x, a.y - y) };
+    };
 
-      const firstDistanceSq =
-        (first.x - current.x) ** 2 + (first.y - current.y) ** 2;
-      const lastDistanceSq =
-        (last.x - current.x) ** 2 + (last.y - current.y) ** 2;
+    let best = null;
 
-      if (firstDistanceSq < bestDistanceSq) {
-        bestIndex = i;
-        bestReverse = false;
-        bestDistanceSq = firstDistanceSq;
+    for (let end = start + 2; end < points.length; end++) {
+      const mid = Math.floor((start + end) / 2);
+      const circle = circleThrough(points[start], points[mid], points[end]);
+      if (!circle || circle.r < 0.01) continue;
+
+      let maxError = 0;
+      let direction = 0;
+      let sweep = 0;
+      let valid = true;
+      let previousAngle = Math.atan2(
+        points[start].y - circle.y,
+        points[start].x - circle.x
+      );
+
+      for (let i = start + 1; i <= end; i++) {
+        const p = points[i];
+        maxError = Math.max(
+          maxError,
+          Math.abs(Math.hypot(p.x - circle.x, p.y - circle.y) - circle.r)
+        );
+
+        const angle = Math.atan2(p.y - circle.y, p.x - circle.x);
+        let delta = angle - previousAngle;
+        while (delta > Math.PI) delta -= 2 * Math.PI;
+        while (delta < -Math.PI) delta += 2 * Math.PI;
+
+        if (Math.abs(delta) > 1e-5) {
+          const sign = Math.sign(delta);
+          if (direction && sign !== direction) valid = false;
+          direction = sign;
+        }
+
+        sweep += delta;
+        previousAngle = angle;
       }
 
-      const isClosed =
-        Math.hypot(first.x - last.x, first.y - last.y) < 0.001;
-
-      if (!isClosed && lastDistanceSq < bestDistanceSq) {
-        bestIndex = i;
-        bestReverse = true;
-        bestDistanceSq = lastDistanceSq;
+      if (
+        valid &&
+        maxError <= tolerance &&
+        Math.abs(sweep) >= 0.01 &&
+        Math.abs(sweep) < 2 * Math.PI - 0.01
+      ) {
+        best = { end, center: circle, clockwise: sweep > 0 };
       }
     }
 
-    const [points] = remaining.splice(bestIndex, 1);
-    const chosen = bestReverse ? [...points].reverse() : points;
-
-    ordered.push(chosen);
-    current = chosen[chosen.length - 1];
+    return best;
   }
 
-  return ordered;
-}
+  static appendPathGcode(
+    out, points, drawingFeed, feedState,
+    arcEnabled, arcToleranceMm, arcMinSegments
+  ) {
+    const fmt = n => (Object.is(n, -0) ? 0 : n).toFixed(3);
+
+    const emit = line => {
+      if (!feedState.written) {
+        out.push(`${line} F${Math.round(drawingFeed)}`);
+        feedState.written = true;
+      } else {
+        out.push(line);
+      }
+    };
+
+    let i = 0;
+    while (i < points.length - 1) {
+      const arc = arcEnabled
+        ? SvgConverter.fitArc(points, i, arcToleranceMm)
+        : null;
+
+      if (arc && arc.end - i >= arcMinSegments) {
+        const start = points[i];
+        const end = points[arc.end];
+        const command = arc.clockwise ? 'G2' : 'G3';
+        const ij =
+          `I${fmt(arc.center.x - start.x)} J${fmt(arc.center.y - start.y)}`;
+
+        emit(`${command} X${fmt(end.x)} Y${fmt(end.y)} ${ij}`);
+        i = arc.end;
+      } else {
+        const end = points[i + 1];
+        emit(`G1 X${fmt(end.x)} Y${fmt(end.y)}`);
+        i++;
+      }
+    }
+  }
+
+/**
+* G2 and G3 both command a circular arc in the XY plane:
+*
+* G2: clockwise arc
+* G3: counterclockwise arc
+* The direction is viewed from above the XY plane, looking down the positive Z axis. The move starts at the machine's current position and 
+* ends at the specified X/Y endpoint; I and J usually specify the arc center's offsets from the start point.
+*
+* This converter: SVG's Y axis increases downward, unlike the usual G-code Cartesian Y axis. That reverses the apparent direction,
+* so the clockwise/counterclockwise choice must account for that—as the arc helper's sweep > 0 check is intended to do.
+*  Firmware dialects can differ, so confirm how yours interprets I/J and arc direction.
+*
+* flag in below method: arcEnabled will allow this to generate g2/g3, if arcEnabled=false, it will generate normal g0/g1 commands. 
+*/
 
   static async convert(
-  file,
-  width,
-  height,
-  mode,
-  drawingFeed,
-  simplifyTolerance = 0.15,
-  ignoreViewBoxFrame = false,
-  pathOrder = SvgConverter.TOP_TO_BOTTOM,
-  maxSampleSpacingMm = 0.2
-) {
+    file,
+    width,
+    height,
+    mode,
+    drawingFeed,
+    simplifyTolerance = 0.15,
+    ignoreViewBoxFrame = false,
+    pathOrder = SvgConverter.TOP_TO_BOTTOM,
+    maxSampleSpacingMm = 0.2,
+    arcEnabled = false, //TRUE = generate g3 arc commands.  
+    arcToleranceMm = 0.08,
+    arcMinSegments = 3
+  ) {
     let maxX = 0;
     let maxY = 0;
+
     if (!Number.isFinite(simplifyTolerance) || simplifyTolerance < 0) {
       throw new Error('Simplification tolerance must be zero or greater.');
+    }
+    if (!Number.isFinite(arcToleranceMm) || arcToleranceMm < 0) {
+      throw new Error('Arc tolerance must be zero or greater.');
+    }
+    if (!Number.isInteger(arcMinSegments) || arcMinSegments < 2) {
+      throw new Error('Arc minimum segments must be an integer of at least 2.');
+    }
+    if (!Number.isFinite(maxSampleSpacingMm) || maxSampleSpacingMm <= 0) {
+      throw new Error('Maximum sample spacing must be greater than zero.');
     }
 
     let sampledPointCount = 0;
     let simplifiedPointCount = 0;
-
     const source = await file.text();
     const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
 
@@ -292,7 +410,6 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
 
     if (viewBoxText) {
       const values = viewBoxText.trim().split(/[\s,]+/).map(Number);
-
       if (
         values.length !== 4 ||
         values.some(v => !Number.isFinite(v)) ||
@@ -301,26 +418,21 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
       ) {
         throw new Error('The SVG has an invalid viewBox.');
       }
-
       vb = { x: values[0], y: values[1], w: values[2], h: values[3] };
     } else {
       const w = SvgConverter.numberWithUnit(root.getAttribute('width'), 0);
       const h = SvgConverter.numberWithUnit(root.getAttribute('height'), 0);
-
       if (w <= 0 || h <= 0) {
         throw new Error('SVG needs a viewBox or explicit width and height.');
       }
-
       vb = { x: 0, y: 0, w, h };
     }
 
     const physicalW = SvgConverter.numberWithUnit(
-      root.getAttribute('width'),
-      vb.w
+      root.getAttribute('width'), vb.w
     );
     const physicalH = SvgConverter.numberWithUnit(
-      root.getAttribute('height'),
-      vb.h
+      root.getAttribute('height'), vb.h
     );
 
     let scale = 1;
@@ -333,20 +445,16 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
     const offsetX = (width - drawnW) / 2;
     const offsetY = (height - drawnH) / 2;
 
-    // Attach the SVG temporarily so the browser can evaluate geometry
-    // and transforms.
     const host = document.createElementNS(SvgConverter.NS, 'svg');
     host.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     host.setAttribute('width', '1000');
     host.setAttribute('height', '1000');
     host.style.cssText =
       'position:fixed;left:-2000px;top:-2000px;width:1000px;height:1000px';
-
     document.body.appendChild(host);
 
     const imported = document.importNode(root, true);
     host.appendChild(imported);
-
     const rootMatrix = imported.getScreenCTM();
 
     if (!rootMatrix) {
@@ -355,7 +463,6 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
     }
 
     const inverse = rootMatrix.inverse();
-
     const allDrawable = [
       ...imported.querySelectorAll(
         'path,line,polyline,polygon,rect,circle,ellipse'
@@ -365,16 +472,12 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
     const closeTo = (a, b, tolerance = 0.01) =>
       Math.abs(a - b) <= tolerance;
 
-    // Optionally skip a <rect> exactly matching the SVG viewBox.
-    // This does not detect frames drawn as paths or other shapes.
     const drawable = allDrawable.filter(shape => {
       if (!ignoreViewBoxFrame || shape.localName !== 'rect') return true;
-
       const x = Number(shape.getAttribute('x') || 0);
       const y = Number(shape.getAttribute('y') || 0);
       const w = Number(shape.getAttribute('width'));
       const h = Number(shape.getAttribute('height'));
-
       const matchesViewBox =
         Number.isFinite(w) &&
         Number.isFinite(h) &&
@@ -382,7 +485,6 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
         closeTo(y, vb.y) &&
         closeTo(w, vb.w) &&
         closeTo(h, vb.h);
-
       return !matchesViewBox;
     });
 
@@ -411,54 +513,44 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
           unsupported = true;
           continue;
         }
-
         if (!Number.isFinite(length) || length <= 0) continue;
 
-     const mmPerSvgUnitX = physicalW / vb.w * scale;
-      const mmPerSvgUnitY = physicalH / vb.h * scale;
-      const plottedMmPerSvgUnit = Math.max(
-        mmPerSvgUnitX,
-        mmPerSvgUnitY
-      );
+        const mmPerSvgUnitX = physicalW / vb.w * scale;
+        const mmPerSvgUnitY = physicalH / vb.h * scale;
+        const plottedMmPerSvgUnit = Math.max(
+          mmPerSvgUnitX, mmPerSvgUnitY
+        );
+        const steps = Math.max(
+          1,
+          Math.min(
+            10000,
+            Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm)
+          )
+        );
 
-      const steps = Math.max(
-        1,
-        Math.min(
-          10000,
-          Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm)
-        )
-      );
-
-        const points = [];
         const shapeMatrix = shape.getScreenCTM();
-
         if (!shapeMatrix) {
           unsupported = true;
           continue;
         }
 
+        const points = [];
         for (let i = 0; i <= steps; i++) {
           const p = shape.getPointAtLength(length * i / steps);
           const screenPoint =
             new DOMPoint(p.x, p.y).matrixTransform(shapeMatrix);
           const q = screenPoint.matrixTransform(inverse);
-
-          const x =
-            (q.x - vb.x) * physicalW / vb.w * scale + offsetX;
-          const y =
-            (q.y - vb.y) * physicalH / vb.h * scale + offsetY;
-
-          points.push({ x, y });
+          points.push({
+            x: (q.x - vb.x) * physicalW / vb.w * scale + offsetX,
+            y: (q.y - vb.y) * physicalH / vb.h * scale + offsetY
+          });
         }
 
         sampledPointCount += points.length;
-
         const cleaned = SvgConverter.simplifyAxisAligned(points);
         const simplified = SvgConverter.simplifyPolyline(
-          cleaned,
-          simplifyTolerance
+          cleaned, simplifyTolerance
         );
-
         simplifiedPointCount += simplified.length;
         paths.push(simplified);
       }
@@ -472,29 +564,43 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
 
     const out = ['G21', 'G90', 'M5'];
     let drawnSegments = 0;
-    let feedWritten = false;
+    const feedState = { written: false };
 
     const pathsToDraw =
-    pathOrder === SvgConverter.NEAREST_NEIGHBOR
-      ? SvgConverter.orderPathsNearestNeighbor(paths)
-      : paths; // TOP_TO_BOTTOM preserves the existing SVG order
+      pathOrder === SvgConverter.NEAREST_NEIGHBOR
+        ? SvgConverter.orderPathsNearestNeighbor(paths)
+        : paths;
+
+    const samePoint = (a, b, tolerance = 0.01) =>
+      Math.hypot(a.x - b.x, a.y - b.y) < tolerance;
 
     for (const points of pathsToDraw) {
-      let penDown = false;
-      let lastEnd = null;
+      let run = [];
+
+      const flushRun = () => {
+        if (run.length < 2) {
+          run = [];
+          return;
+        }
+
+        const start = run[0];
+        out.push(`G0 X${start.x.toFixed(3)} Y${start.y.toFixed(3)}`, 'M3');
+        SvgConverter.appendPathGcode(
+          out, run, drawingFeed, feedState,
+          arcEnabled, arcToleranceMm, arcMinSegments
+        );
+        drawnSegments += run.length - 1;
+        out.push('M5');
+        run = [];
+      };
 
       for (let i = 1; i < points.length; i++) {
         const clipped = SvgConverter.clipSegment(
-          points[i - 1],
-          points[i],
-          width,
-          height
+          points[i - 1], points[i], width, height
         );
 
         if (!clipped) {
-          if (penDown) out.push('M5');
-          penDown = false;
-          lastEnd = null;
+          flushRun();
           continue;
         }
 
@@ -502,49 +608,58 @@ static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
         if (Math.hypot(b.x - a.x, b.y - a.y) < 0.001) continue;
 
         maxX = Math.max(maxX, a.x, b.x);
-       // maxY = Math.max(maxY, height - a.y, height - b.y); //reverses y
-       maxY = Math.max(maxY, a.y, b.y);
-        if (Math.hypot(b.x - a.x, b.y - a.y) < 0.001) continue;
+        maxY = Math.max(maxY, a.y, b.y);
 
-        const samePoint = lastEnd &&
-          Math.hypot(lastEnd.x - a.x, lastEnd.y - a.y) < 0.01;
-
-        if (!penDown || !samePoint) {
-          if (penDown) out.push('M5');
-
-          out.push(
-            //`G0 X${a.x.toFixed(3)} Y${(height - a.y).toFixed(3)}`,reverses
-            `G0 X${a.x.toFixed(3)} Y${a.y.toFixed(3)}`,
-            'M3'
-          );
-          penDown = true;
-        }
-
-        const bx = b.x.toFixed(3);
-        //const by = (height - b.y).toFixed(3);reverses
-        const by = b.y.toFixed(3);
-
-        if (!feedWritten) {
-          out.push(`G1 X${bx} Y${by} F${Math.round(drawingFeed)}`);
-          feedWritten = true;
+        if (run.length === 0) {
+          run = [a, b];
+        } else if (samePoint(run[run.length - 1], a)) {
+          run.push(b);
         } else {
-          out.push(`G1 X${bx} Y${by}`);
+          flushRun();
+          run = [a, b];
         }
-
-        lastEnd = b;
-        drawnSegments++;
       }
 
-      if (penDown) out.push('M5');
+      flushRun();
     }
 
-    out.push('M30');
+out.push('M30');
 
-    if (!drawnSegments) {
-      throw new Error('Nothing from this SVG falls inside the plot area.');
-    }
+if (!drawnSegments) {
+  throw new Error('Nothing from this SVG falls inside the plot area.');
+}
 
-    const optimizedOut = SvgConverter.joinContinuousSegments(out);
+const optimizedOut = arcEnabled
+  ? out
+  : SvgConverter.joinContinuousSegments(out);
+
+return {
+  gcode: optimizedOut.join('\n'),
+  warning: unsupported
+    ? 'Some SVG shapes were skipped because they could not be converted.'
+    : '',
+  stats: {
+    inputBytes: file.size,
+    shapeCount: drawable.length,
+    sampledPointCount,
+    simplifiedPointCount,
+    removedPointCount: sampledPointCount - simplifiedPointCount,
+    simplifyTolerance,
+    gcodeLineCount: optimizedOut.length,
+    maxX: Number(maxX.toFixed(3)),
+    maxY: Number(maxY.toFixed(3))
+  }
+};
+
+ out.push('M30');
+
+if (!drawnSegments) {
+  throw new Error('Nothing from this SVG falls inside the plot area.');
+}
+
+    const optimizedOut = arcEnabled
+      ? out
+      : SvgConverter.joinContinuousSegments(out);
 
     return {
       gcode: optimizedOut.join('\n'),

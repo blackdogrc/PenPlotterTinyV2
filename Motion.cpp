@@ -75,13 +75,53 @@ void Motion::setMaxSpeed(AccelStepper& motor, String axis, int max) {
   Debugger::log(String("Setting maxSpeed for motor ") + axis + " to " + String(max));
   motor.setMaxSpeed(max);
 }
+static bool canBlendStraightThrough(
+    const Motion::PlannedMove& current,
+    const Motion::PlannedMove& next)
+{
+  const double ax = current.xMm - current.startXmm;
+  const double ay = current.yMm - current.startYmm;
+  const double bx = next.xMm - next.startXmm;
+  const double by = next.yMm - next.startYmm;
+
+  const double aLength = hypot(ax, ay);
+  const double bLength = hypot(bx, by);
+
+  if (aLength < 1e-6 || bLength < 1e-6) return false;
+
+  // Require the queued segment to start at the current endpoint.
+  if (hypot(next.startXmm - current.xMm,
+            next.startYmm - current.yMm) > 0.01) {
+    return false;
+  }
+
+  // Require same feed, same direction, and collinearity.
+  if (fabsf(current.feedMmMin - next.feedMmMin) > 0.01f) {
+    return false;
+  }
+
+  const double dot = ax * bx + ay * by;
+  const double cross = ax * by - ay * bx;
+
+  return dot > 0.0 &&
+         fabs(cross) <= 1e-4 * aLength * bLength;
+}
 
 
 void Motion::service() {
+    if (arcActive_) {
+    if (!movePaused_) serviceArc();
+    return;
+  }
+  if (movePaused_) return;
   if (!busy_) {
     PlannedMove move;
     if (popPlannedMove(move)) {
-      moveTo(move.xMm, move.yMm, move.feedMmMin);
+       moveStartedMs_ = millis();  // start timing this planner run
+      if (moveTo(move.xMm, move.yMm, move.feedMmMin)) {
+        activeMove_ = move;
+        activeMoveValid_ = true;
+      }
     }
     return;
   }
@@ -89,22 +129,49 @@ void Motion::service() {
   xMotor.run();
   yMotor.run();
 
-  if (xMotor.distanceToGo() == 0 && yMotor.distanceToGo() == 0) {
-    busy_ = false;
-    xMm_ = X_MOTOR_DIRECTION * xMotor.currentPosition() / xStepsPerMm_;
-    yMm_ = Y_MOTOR_DIRECTION * yMotor.currentPosition() / yStepsPerMm_;
-    // Keep your existing completion logging here.
-    const uint32_t elapsedMs = millis() - moveStartedMs;
+  // Extend the active target through any same-direction, same-feed,
+  // collinear queued moves. The motors remain on the same straight line.
+  while (activeMoveValid_) {
+    PlannedMove next;
+    if (!peekPlannedMove(next) ||
+        !canBlendStraightThrough(activeMove_, next)) {
+      break;
+    }
 
-    Debugger::log(String("[") + String(millis()) + " ms] Motion complete: elapsed=" + String(elapsedMs) + " ms" + " X steps=" + String(xMotor.currentPosition()) + " Y steps=" + String(yMotor.currentPosition()));
+    // moveTo() retargets the motors while they are moving.
+    if (!moveTo(next.xMm, next.yMm, next.feedMmMin)) {
+      break;
+    }
+
+    PlannedMove discarded;
+    if (!popPlannedMove(discarded)) {
+      break;
+    }
+
+    activeMove_ = next;
+  }
+
+  if (xMotor.distanceToGo() == 0 &&
+      yMotor.distanceToGo() == 0) {
+    busy_ = false;
+    activeMoveValid_ = false;
+
+    xMm_ = X_MOTOR_DIRECTION *
+           xMotor.currentPosition() / xStepsPerMm_;
+    yMm_ = Y_MOTOR_DIRECTION *
+           yMotor.currentPosition() / yStepsPerMm_;
+
+    const uint32_t elapsedMs = millis() - moveStartedMs_;
+    Debugger::log(
+      String("[") + String(millis()) +
+      " ms] Motion complete: elapsed=" + String(elapsedMs) +
+      " ms X steps=" + String(xMotor.currentPosition()) +
+      " Y steps=" + String(yMotor.currentPosition()));
   }
 }
 
+
 bool Motion::moveTo(float xMm, float yMm, float feedMmMin) {
-  if (busy_) {
-    Debugger::log("moveTo rejected: motion is already busy");
-    return false;
-  }
 
   if (!isfinite(xMm) || !isfinite(yMm)) {
     Debugger::log("moveTo rejected: X or Y position is not finite");
@@ -125,8 +192,6 @@ bool Motion::moveTo(float xMm, float yMm, float feedMmMin) {
     Debugger::log("moveTo rejected: invalid path acceleration configuration");
     return false;
   }
-
-  moveStartedMs = millis();
 
   if (feedMmMin > MAX_FEED_MM_MIN) {
     Debugger::log(
@@ -268,21 +333,21 @@ bool Motion::enqueuePlannedMove(
         (plannerHead_ + PLANNER_CAPACITY - 1) % PLANNER_CAPACITY;
     PlannedMove& tail = planner_[tailIndex];
 
-    const bool sameFeed =
-        fabsf(tail.feedMmMin - feedMmMin) < 0.01f;
+    // const bool sameFeed =
+    //     fabsf(tail.feedMmMin - feedMmMin) < 0.01f;
 
-    if (sameFeed &&
-        canMergeCollinear(
-            tail.startXmm, tail.startYmm,
-            tail.xMm, tail.yMm,
-            xMm, yMm,
-            collinearToleranceMm_)) {
-      tail.xMm = xMm;
-      tail.yMm = yMm;
-      lastPlannedXmm_ = xMm;
-      lastPlannedYmm_ = yMm;
-      return true;
-    }
+    // if (sameFeed &&
+    //     canMergeCollinear(
+    //         tail.startXmm, tail.startYmm,
+    //         tail.xMm, tail.yMm,
+    //         xMm, yMm,
+    //         collinearToleranceMm_)) {
+    //   tail.xMm = xMm;
+    //   tail.yMm = yMm;
+    //   lastPlannedXmm_ = xMm;
+    //   lastPlannedYmm_ = yMm;
+    //   return true;
+    // }
   }
 
   if (plannerFull()) {
@@ -300,6 +365,8 @@ bool Motion::enqueuePlannedMove(
   lastPlannedYmm_ = yMm;
   return true;
 }
+
+
 
 
 bool Motion::peekPlannedMove(PlannedMove& move) const {
@@ -444,37 +511,65 @@ void Motion::stop() {
   yMm_ = Y_MOTOR_DIRECTION * yMotor.currentPosition() / yStepsPerMm_;
   busy_ = false;
   movePaused_ = false;
+  arcActive_ = false;
   pen(true);  // stop still safely raises the physical pen
 }
 
 void Motion::pause() {
-  if (!busy_) return;
+  if (movePaused_) return;
 
-  pausedXTarget_ = xMotor.targetPosition();
-  pausedYTarget_ = yMotor.targetPosition();
+  if (arcActive_) {
+    // service() will stop advancing the arc while this is true.
+    movePaused_ = true;
+    return;
+  }
 
-  // Cancel the current targets at the current step positions.
-  xMotor.setCurrentPosition(xMotor.currentPosition());
-  yMotor.setCurrentPosition(yMotor.currentPosition());
+  pausedMoveValid_ = busy_;
 
-  xMm_ = X_MOTOR_DIRECTION * xMotor.currentPosition() / xStepsPerMm_;
-  yMm_ = Y_MOTOR_DIRECTION * yMotor.currentPosition() / yStepsPerMm_;
-  busy_ = false;
+  if (pausedMoveValid_) {
+    pausedXTarget_ = xMotor.targetPosition();
+    pausedYTarget_ = yMotor.targetPosition();
+
+    // Stop at the current step positions, retaining the original targets.
+    xMotor.setCurrentPosition(xMotor.currentPosition());
+    yMotor.setCurrentPosition(yMotor.currentPosition());
+
+    xMm_ = X_MOTOR_DIRECTION *
+           xMotor.currentPosition() / xStepsPerMm_;
+    yMm_ = Y_MOTOR_DIRECTION *
+           yMotor.currentPosition() / yStepsPerMm_;
+
+    busy_ = false;
+  }
+
+  // Also pause if there is no active move, so queued moves cannot start.
   movePaused_ = true;
 }
 
 void Motion::resume() {
   if (!movePaused_) return;
-  pausedXTarget_ = xMotor.targetPosition();  // retain your existing logic
-  pausedYTarget_ = yMotor.targetPosition();
 
-  moveStartedMs = millis();  // start timing the resumed portion
+  if (arcActive_) {
+    // Exclude time spent paused from the next arc-profile update.
+    arcLastUpdateUs_ = micros();
+    movePaused_ = false;
+    return;
+  }
 
-  xMotor.moveTo(pausedXTarget_);
-  yMotor.moveTo(pausedYTarget_);
-  busy_ = true;
+  if (pausedMoveValid_) {
+    moveStartedMs_ = millis();
+
+    // Use the targets saved by pause(); do not reread targetPosition().
+    xMotor.moveTo(pausedXTarget_);
+    yMotor.moveTo(pausedYTarget_);
+    busy_ = true;
+  }
+
+  pausedMoveValid_ = false;
   movePaused_ = false;
 }
+
+
 
 bool Motion::setStepsPerMm(float x, float y) {
   if (busy_) return false;
@@ -542,6 +637,193 @@ bool Motion::setEndstopPolarity(bool xActiveLow, bool yActiveLow) {
   xEndstopActiveLow_ = xActiveLow;
   yEndstopActiveLow_ = yActiveLow;
   return true;
+}
+bool Motion::startArc(float centerXmm, float centerYmm,
+                      float endXmm, float endYmm,
+                      bool clockwise, float feedMmMin) {
+  if (busy_ || arcActive_ || movePaused_ || !plannerEmpty()) return false;
+
+  if (!isfinite(centerXmm) || !isfinite(centerYmm) ||
+      !isfinite(endXmm) || !isfinite(endYmm) ||
+      !isfinite(feedMmMin) || feedMmMin <= 0.0f ||
+      !isfinite(xStepsPerMm_) || xStepsPerMm_ <= 0.0f ||
+      !isfinite(yStepsPerMm_) || yStepsPerMm_ <= 0.0f) {
+    return false;
+  }
+
+  const double sx = static_cast<double>(xMm_) - centerXmm;
+  const double sy = static_cast<double>(yMm_) - centerYmm;
+  const double ex = static_cast<double>(endXmm) - centerXmm;
+  const double ey = static_cast<double>(endYmm) - centerYmm;
+
+  const double startRadius = hypot(sx, sy);
+  const double endRadius = hypot(ex, ey);
+
+  if (!isfinite(startRadius) || !isfinite(endRadius)) {
+    return false;
+  }
+
+  // Approximate the diagonal distance represented by one X/Y step.
+  // Half of this is used as the coordinate-quantization tolerance.
+  const double stepDiagonalMm =
+      hypot(1.0 / static_cast<double>(xStepsPerMm_),
+            1.0 / static_cast<double>(yStepsPerMm_));
+  const double resolutionToleranceMm = 0.5 * stepDiagonalMm;
+
+  // A radius below this threshold is too small to represent reliably.
+  if (startRadius <= resolutionToleranceMm) {
+    return false;
+  }
+
+  // Reject arcs whose requested endpoint is not on the start-radius circle.
+  if (fabs(startRadius - endRadius) > resolutionToleranceMm) {
+    return false;
+  }
+
+  const double endpointDistance =
+      hypot(static_cast<double>(endXmm) - xMm_,
+            static_cast<double>(endYmm) - yMm_);
+
+  const double startAngle = atan2(sy, sx);
+  const double endAngle = atan2(ey, ex);
+  double sweep = endAngle - startAngle;
+
+  if (clockwise) {
+    while (sweep >= 0.0) sweep -= 2.0 * M_PI;
+  } else {
+    while (sweep <= 0.0) sweep += 2.0 * M_PI;
+  }
+
+  // Policy: an endpoint within half a step-diagonal of the start is
+  // considered coincident, so G2/G3 represents a full circle.
+  if (endpointDistance <= resolutionToleranceMm) {
+    sweep = clockwise ? -2.0 * M_PI : 2.0 * M_PI;
+  }
+
+  arcCenterXmm_ = centerXmm;
+  arcCenterYmm_ = centerYmm;
+  arcRadiusMm_ = static_cast<float>(startRadius);
+  arcStartAngle_ = static_cast<float>(startAngle);
+  arcSweepRad_ = static_cast<float>(sweep);
+  arcLengthMm_ = arcRadiusMm_ * fabsf(arcSweepRad_);
+  arcDistanceMm_ = 0.0f;
+  arcSpeedMmSec_ = 0.0f;
+  arcClockwise_ = clockwise;
+  arcEndXmm_ = endXmm;
+  arcEndYmm_ = endYmm;
+
+  const float requestedSpeed =
+      min(feedMmMin, MAX_FEED_MM_MIN) / 60.0f;
+  if (!isfinite(requestedSpeed) || requestedSpeed <= 0.0f ||
+      !isfinite(arcLengthMm_) || arcLengthMm_ <= 0.0f) {
+    return false;
+  }
+
+  arcMaxSpeedMmSec_ = requestedSpeed;
+  arcLastUpdateUs_ = micros();
+
+  arcActive_ = true;
+  busy_ = true;
+  activeMoveValid_ = false;
+
+  // The planner is empty here; subsequent planned moves begin at the arc
+  // endpoint rather than at the arc's starting point.
+  lastPlannedXmm_ = endXmm;
+  lastPlannedYmm_ = endYmm;
+
+  return true;
+}
+
+
+void Motion::serviceArc() {
+  const uint32_t now = micros();
+  float dt = static_cast<uint32_t>(now - arcLastUpdateUs_) * 1.0e-6f;
+  arcLastUpdateUs_ = now;
+
+  // Avoid a large trajectory jump if service was delayed.
+  dt = min(dt, 0.02f);
+  if (dt <= 0.0f) return;
+
+  const float remaining = max(0.0f, arcLengthMm_ - arcDistanceMm_);
+  const float acceleration = MAX_ACCELERATION_MM_S2;
+
+  // Find the tangent direction at the current point on the arc.
+  const float fraction =
+      arcLengthMm_ > 0.0f ? arcDistanceMm_ / arcLengthMm_ : 1.0f;
+  const float angle = arcStartAngle_ + arcSweepRad_ * fraction;
+  const float direction = arcClockwise_ ? -1.0f : 1.0f;
+  const float tangentX = -sinf(angle) * direction;
+  const float tangentY =  cosf(angle) * direction;
+
+  // Convert each configured axis limit to a path-speed limit.
+  float axisLimitedSpeed = arcMaxSpeedMmSec_;
+  const float xLimitMmSec = xMaxRateMmMin_ / 60.0f;
+  const float yLimitMmSec = yMaxRateMmMin_ / 60.0f;
+
+  if (fabsf(tangentX) > 1e-6f) {
+    axisLimitedSpeed =
+        min(axisLimitedSpeed, xLimitMmSec / fabsf(tangentX));
+  }
+  if (fabsf(tangentY) > 1e-6f) {
+    axisLimitedSpeed =
+        min(axisLimitedSpeed, yLimitMmSec / fabsf(tangentY));
+  }
+
+  // Braking-distance limit decelerates toward the arc's end.
+  const float brakingSpeed = sqrtf(2.0f * acceleration * remaining);
+  const float targetSpeed = min(axisLimitedSpeed, brakingSpeed);
+
+  if (arcSpeedMmSec_ < targetSpeed) {
+    arcSpeedMmSec_ = min(targetSpeed, arcSpeedMmSec_ + acceleration * dt);
+  } else if (arcSpeedMmSec_ > targetSpeed) {
+    arcSpeedMmSec_ = max(targetSpeed, arcSpeedMmSec_ - acceleration * dt);
+  }
+
+  // Enforce the current tangent's axis limit.
+  arcSpeedMmSec_ = min(arcSpeedMmSec_, axisLimitedSpeed);
+
+  float stepDistance = arcSpeedMmSec_ * dt;
+  if (stepDistance > remaining) stepDistance = remaining;
+  arcDistanceMm_ += stepDistance;
+
+  const float updatedFraction =
+      arcLengthMm_ > 0.0f ? arcDistanceMm_ / arcLengthMm_ : 1.0f;
+  const float updatedAngle =
+      arcStartAngle_ + arcSweepRad_ * updatedFraction;
+
+  const float xVelocity =
+      -sinf(updatedAngle) * arcSpeedMmSec_ * direction;
+  const float yVelocity =
+       cosf(updatedAngle) * arcSpeedMmSec_ * direction;
+
+  const float xStepsPerSecond =
+      X_MOTOR_DIRECTION * xVelocity * xStepsPerMm_;
+  const float yStepsPerSecond =
+      Y_MOTOR_DIRECTION * yVelocity * yStepsPerMm_;
+
+  xMotor.setMaxSpeed(max(1.0f, fabsf(xStepsPerSecond)));
+  yMotor.setMaxSpeed(max(1.0f, fabsf(yStepsPerSecond)));
+  xMotor.setSpeed(xStepsPerSecond);
+  yMotor.setSpeed(yStepsPerSecond);
+
+  // Step the motors at the changing tangent velocity.
+  xMotor.runSpeed();
+  yMotor.runSpeed();
+
+  xMm_ = X_MOTOR_DIRECTION *
+         xMotor.currentPosition() / xStepsPerMm_;
+  yMm_ = Y_MOTOR_DIRECTION *
+         yMotor.currentPosition() / yStepsPerMm_;
+
+  if (arcDistanceMm_ >= arcLengthMm_ &&
+      arcSpeedMmSec_ <= acceleration * dt) {
+    arcActive_ = false;
+    busy_ = false;
+    xMm_ = X_MOTOR_DIRECTION *
+           xMotor.currentPosition() / xStepsPerMm_;
+    yMm_ = Y_MOTOR_DIRECTION *
+           yMotor.currentPosition() / yStepsPerMm_;
+  }
 }
 
 

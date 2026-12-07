@@ -4,9 +4,17 @@
 #pragma once
 #include <Arduino.h>
 #include "Motion.h"
+#include <vector>
+
+
+  struct GcodePoint {
+  float x;
+  float y;
+};
 
 class Gcode {
 public:
+void resetStrokeBuffer();
  void startJob(); 
   float xStepsPerMm() const {
     return motion_.xStepsPerMm();
@@ -39,7 +47,7 @@ public:
   uint16_t currentLine() const {
     return currentLine_;
   }
-  static bool isActionableUsbCommand(const String& line);
+   bool isActionableUsbCommand(const String& line);
   bool ownershipLockEnabled() const {
     return ownershipLockEnabled_;
   }
@@ -89,6 +97,15 @@ bool isMotionLine(const String& line) const;
 void processNextLine();
 
   
+  std::vector<GcodePoint> strokePoints_;
+  std::vector<GcodePoint> strokeFlushPoints_;
+  size_t strokeFlushIndex_ = 0;
+
+  bool flushStroke();
+  bool shouldFlushStrokeBefore(const String& line) const;
+
+float strokeFeedMmMin_ = 0.0f;
+bool strokeActive_ = false;
 
   struct Entry {
     String text;
