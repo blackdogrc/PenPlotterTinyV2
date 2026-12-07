@@ -139,4 +139,10 @@ private:
   float arcEndYmm_ = 0.0f;
   uint32_t arcLastUpdateUs_ = 0;
 
+  bool arcSegmentMoving_ = false;
+  uint32_t arcSegmentIndex_ = 0;  // completed chords
+  uint32_t arcSegmentCount_ = 0;
+  float arcFeedMmMin_ = 0.0f;
+
+
 };

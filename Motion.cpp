@@ -736,94 +736,63 @@ bool Motion::startArc(float centerXmm, float centerYmm,
 
 
 void Motion::serviceArc() {
-  const uint32_t now = micros();
-  float dt = static_cast<uint32_t>(now - arcLastUpdateUs_) * 1.0e-6f;
-  arcLastUpdateUs_ = now;
+  if (arcSegmentMoving_) {
+    xMotor.run();
+    yMotor.run();
 
-  // Avoid a large trajectory jump if service was delayed.
-  dt = min(dt, 0.02f);
-  if (dt <= 0.0f) return;
+    if (xMotor.distanceToGo() != 0 ||
+        yMotor.distanceToGo() != 0) {
+      return;
+    }
 
-  const float remaining = max(0.0f, arcLengthMm_ - arcDistanceMm_);
-  const float acceleration = MAX_ACCELERATION_MM_S2;
-
-  // Find the tangent direction at the current point on the arc.
-  const float fraction =
-      arcLengthMm_ > 0.0f ? arcDistanceMm_ / arcLengthMm_ : 1.0f;
-  const float angle = arcStartAngle_ + arcSweepRad_ * fraction;
-  const float direction = arcClockwise_ ? -1.0f : 1.0f;
-  const float tangentX = -sinf(angle) * direction;
-  const float tangentY =  cosf(angle) * direction;
-
-  // Convert each configured axis limit to a path-speed limit.
-  float axisLimitedSpeed = arcMaxSpeedMmSec_;
-  const float xLimitMmSec = xMaxRateMmMin_ / 60.0f;
-  const float yLimitMmSec = yMaxRateMmMin_ / 60.0f;
-
-  if (fabsf(tangentX) > 1e-6f) {
-    axisLimitedSpeed =
-        min(axisLimitedSpeed, xLimitMmSec / fabsf(tangentX));
-  }
-  if (fabsf(tangentY) > 1e-6f) {
-    axisLimitedSpeed =
-        min(axisLimitedSpeed, yLimitMmSec / fabsf(tangentY));
-  }
-
-  // Braking-distance limit decelerates toward the arc's end.
-  const float brakingSpeed = sqrtf(2.0f * acceleration * remaining);
-  const float targetSpeed = min(axisLimitedSpeed, brakingSpeed);
-
-  if (arcSpeedMmSec_ < targetSpeed) {
-    arcSpeedMmSec_ = min(targetSpeed, arcSpeedMmSec_ + acceleration * dt);
-  } else if (arcSpeedMmSec_ > targetSpeed) {
-    arcSpeedMmSec_ = max(targetSpeed, arcSpeedMmSec_ - acceleration * dt);
-  }
-
-  // Enforce the current tangent's axis limit.
-  arcSpeedMmSec_ = min(arcSpeedMmSec_, axisLimitedSpeed);
-
-  float stepDistance = arcSpeedMmSec_ * dt;
-  if (stepDistance > remaining) stepDistance = remaining;
-  arcDistanceMm_ += stepDistance;
-
-  const float updatedFraction =
-      arcLengthMm_ > 0.0f ? arcDistanceMm_ / arcLengthMm_ : 1.0f;
-  const float updatedAngle =
-      arcStartAngle_ + arcSweepRad_ * updatedFraction;
-
-  const float xVelocity =
-      -sinf(updatedAngle) * arcSpeedMmSec_ * direction;
-  const float yVelocity =
-       cosf(updatedAngle) * arcSpeedMmSec_ * direction;
-
-  const float xStepsPerSecond =
-      X_MOTOR_DIRECTION * xVelocity * xStepsPerMm_;
-  const float yStepsPerSecond =
-      Y_MOTOR_DIRECTION * yVelocity * yStepsPerMm_;
-
-  xMotor.setMaxSpeed(max(1.0f, fabsf(xStepsPerSecond)));
-  yMotor.setMaxSpeed(max(1.0f, fabsf(yStepsPerSecond)));
-  xMotor.setSpeed(xStepsPerSecond);
-  yMotor.setSpeed(yStepsPerSecond);
-
-  // Step the motors at the changing tangent velocity.
-  xMotor.runSpeed();
-  yMotor.runSpeed();
-
-  xMm_ = X_MOTOR_DIRECTION *
-         xMotor.currentPosition() / xStepsPerMm_;
-  yMm_ = Y_MOTOR_DIRECTION *
-         yMotor.currentPosition() / yStepsPerMm_;
-
-  if (arcDistanceMm_ >= arcLengthMm_ &&
-      arcSpeedMmSec_ <= acceleration * dt) {
-    arcActive_ = false;
-    busy_ = false;
+    // Report the position reached by the motors, not the ideal arc point.
     xMm_ = X_MOTOR_DIRECTION *
            xMotor.currentPosition() / xStepsPerMm_;
     yMm_ = Y_MOTOR_DIRECTION *
            yMotor.currentPosition() / yStepsPerMm_;
+
+    arcSegmentMoving_ = false;
+    ++arcSegmentIndex_;
+
+    if (arcSegmentIndex_ >= arcSegmentCount_) {
+      // The final chord was commanded to the exact arc endpoint.
+      arcActive_ = false;
+      busy_ = false;
+      activeMoveValid_ = false;
+      return;
+    }
   }
+
+  const uint32_t nextSegment = arcSegmentIndex_ + 1;
+  const bool finalSegment = nextSegment >= arcSegmentCount_;
+  const double fraction =
+      static_cast<double>(nextSegment) / arcSegmentCount_;
+  const double angle =
+      arcStartAngle_ + arcSweepRad_ * fraction;
+
+  const float targetX = finalSegment
+      ? arcEndXmm_
+      : arcCenterXmm_ + arcRadiusMm_ * cos(angle);
+  const float targetY = finalSegment
+      ? arcEndYmm_
+      : arcCenterYmm_ + arcRadiusMm_ * sin(angle);
+
+  if (!moveTo(targetX, targetY, arcFeedMmMin_)) {
+    Debugger::log("Arc chord rejected; aborting arc");
+
+    xMm_ = X_MOTOR_DIRECTION *
+           xMotor.currentPosition() / xStepsPerMm_;
+    yMm_ = Y_MOTOR_DIRECTION *
+           yMotor.currentPosition() / yStepsPerMm_;
+
+    arcActive_ = false;
+    arcSegmentMoving_ = false;
+    busy_ = false;
+    activeMoveValid_ = false;
+    return;
+  }
+
+  arcSegmentMoving_ = true;
 }
 
 

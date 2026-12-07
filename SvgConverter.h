@@ -370,7 +370,7 @@ class SvgConverter {
     ignoreViewBoxFrame = false,
     pathOrder = SvgConverter.TOP_TO_BOTTOM,
     maxSampleSpacingMm = 0.2,
-    arcEnabled = false,
+    arcEnabled = true,
     arcToleranceMm = 0.08,
     arcMinSegments = 3
   ) {

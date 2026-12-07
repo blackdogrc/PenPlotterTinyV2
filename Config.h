@@ -18,7 +18,7 @@
 #endif
 
 #ifndef GCODE_RDP_TOLERANCE_MM
-#define GCODE_RDP_TOLERANCE_MM 0.05f
+#define GCODE_RDP_TOLERANCE_MM 0.005f
 #endif
 
 //End stops
