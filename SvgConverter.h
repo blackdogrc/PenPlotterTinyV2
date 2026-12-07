@@ -49,65 +49,66 @@ class SvgConverter {
       { x: a.x + t1 * dx, y: a.y + t1 * dy }
     ];
   }
-static joinContinuousSegments(lines) {
-  const result = [];
-  let previousEnd = null;
 
-  const parseXY = (line, command) => {
-    const match = line.match(
-      new RegExp(
-        '^' + command +
-        '\\s+X([-+]?\\d+(?:\\.\\d+)?)' +
-        '\\s+Y([-+]?\\d+(?:\\.\\d+)?)\\s*$'
-      )
-    );
+  static joinContinuousSegments(lines) {
+    const result = [];
+    let previousEnd = null;
 
-    return match
-      ? { x: Number(match[1]), y: Number(match[2]) }
-      : null;
-  };
+    const parseXY = (line, command) => {
+      const match = line.match(
+        new RegExp(
+          '^' + command +
+          '\\s+X([-+]?\\d+(?:\\.\\d+)?)' +
+          '\\s+Y([-+]?\\d+(?:\\.\\d+)?)\\s*$'
+        )
+      );
 
-  // The G-code coordinates are emitted to three decimal places. Join only
-  // when those emitted coordinates are exactly the same.
-  const samePoint = (a, b) => a.x === b.x && a.y === b.y;
+      return match
+        ? { x: Number(match[1]), y: Number(match[2]) }
+        : null;
+    };
 
-  for (let i = 0; i < lines.length;) {
-    // A completed path followed by a rapid-to-start, pen-down, and first
-    // drawing move can be joined if its start equals the previous endpoint.
-    if (
-      lines[i] === 'M5' &&
-      i + 3 < lines.length &&
-      lines[i + 2] === 'M3'
-    ) {
-      const start = parseXY(lines[i + 1], 'G0');
-      const firstMove = parseXY(lines[i + 3], 'G1');
+    // The G-code coordinates are emitted to three decimal places. Join only
+    // when those emitted coordinates are exactly the same.
+    const samePoint = (a, b) => a.x === b.x && a.y === b.y;
 
-      if (start && firstMove && previousEnd && samePoint(previousEnd, start)) {
-        // Omit M5, G0, and M3. The next G1 starts exactly at the current
-        // position, so it continues the same drawn geometry.
-        result.push(lines[i + 3]);
-        previousEnd = firstMove;
-        i += 4;
-        continue;
+    for (let i = 0; i < lines.length;) {
+      // A completed path followed by a rapid-to-start, pen-down, and first
+      // drawing move can be joined if its start equals the previous endpoint.
+      if (
+        lines[i] === 'M5' &&
+        i + 3 < lines.length &&
+        lines[i + 2] === 'M3'
+      ) {
+        const start = parseXY(lines[i + 1], 'G0');
+        const firstMove = parseXY(lines[i + 3], 'G1');
+
+        if (start && firstMove && previousEnd && samePoint(previousEnd, start)) {
+          // Omit M5, G0, and M3. The next G1 starts exactly at the current
+          // position, so it continues the same drawn geometry.
+          result.push(lines[i + 3]);
+          previousEnd = firstMove;
+          i += 4;
+          continue;
+        }
       }
+
+      const g1End = parseXY(lines[i], 'G1');
+      result.push(lines[i]);
+
+      if (g1End) {
+        previousEnd = g1End;
+      } else if (lines[i] !== 'M5') {
+        // Keep the previous endpoint across M5 so the following path can be
+        // considered for joining. Other commands break the sequence.
+        previousEnd = null;
+      }
+
+      i++;
     }
 
-    const g1End = parseXY(lines[i], 'G1');
-    result.push(lines[i]);
-
-    if (g1End) {
-      previousEnd = g1End;
-    } else if (lines[i] !== 'M5') {
-      // Keep the previous endpoint across M5 so the following path can be
-      // considered for joining. Other commands break the sequence.
-      previousEnd = null;
-    }
-
-    i++;
+    return result;
   }
-
-  return result;
-}
 
   static simplifyPolyline(points, tolerance = 0.15) {
     if (points.length < 3 || tolerance <= 0) return points;
@@ -346,21 +347,20 @@ static joinContinuousSegments(lines) {
     }
   }
 
-/**
-* G2 and G3 both command a circular arc in the XY plane:
-*
-* G2: clockwise arc
-* G3: counterclockwise arc
-* The direction is viewed from above the XY plane, looking down the positive Z axis. The move starts at the machine's current position and 
-* ends at the specified X/Y endpoint; I and J usually specify the arc center's offsets from the start point.
-*
-* This converter: SVG's Y axis increases downward, unlike the usual G-code Cartesian Y axis. That reverses the apparent direction,
-* so the clockwise/counterclockwise choice must account for that—as the arc helper's sweep > 0 check is intended to do.
-*  Firmware dialects can differ, so confirm how yours interprets I/J and arc direction.
-*
-* flag in below method: arcEnabled will allow this to generate g2/g3, if arcEnabled=false, it will generate normal g0/g1 commands. 
-*/
-
+  /**
+   * G2 and G3 both command a circular arc in the XY plane:
+   *
+   * G2: clockwise arc
+   * G3: counterclockwise arc
+   * The direction is viewed from above the XY plane, looking down the positive Z axis. The move starts at the machine's current position and
+   * ends at the specified X/Y endpoint; I and J usually specify the arc center's offsets from the start point.
+   *
+   * This converter: SVG's Y axis increases downward, unlike the usual G-code Cartesian Y axis. That reverses the apparent direction,
+   * so the clockwise/counterclockwise choice must account for that—as the arc helper's sweep > 0 check is intended to do.
+   * Firmware dialects can differ, so confirm how yours interprets I/J and arc direction.
+   *
+   * The arcEnabled flag allows this to generate G2/G3; if false, it generates G0/G1 commands.
+   */
   static async convert(
     file,
     width,
@@ -371,7 +371,7 @@ static joinContinuousSegments(lines) {
     ignoreViewBoxFrame = false,
     pathOrder = SvgConverter.TOP_TO_BOTTOM,
     maxSampleSpacingMm = 0.2,
-    arcEnabled = false, //TRUE = generate g3 arc commands.  
+    arcEnabled = false,
     arcToleranceMm = 0.08,
     arcMinSegments = 3
   ) {
@@ -623,39 +623,11 @@ static joinContinuousSegments(lines) {
       flushRun();
     }
 
-out.push('M30');
+    out.push('M30');
 
-if (!drawnSegments) {
-  throw new Error('Nothing from this SVG falls inside the plot area.');
-}
-
-const optimizedOut = arcEnabled
-  ? out
-  : SvgConverter.joinContinuousSegments(out);
-
-return {
-  gcode: optimizedOut.join('\n'),
-  warning: unsupported
-    ? 'Some SVG shapes were skipped because they could not be converted.'
-    : '',
-  stats: {
-    inputBytes: file.size,
-    shapeCount: drawable.length,
-    sampledPointCount,
-    simplifiedPointCount,
-    removedPointCount: sampledPointCount - simplifiedPointCount,
-    simplifyTolerance,
-    gcodeLineCount: optimizedOut.length,
-    maxX: Number(maxX.toFixed(3)),
-    maxY: Number(maxY.toFixed(3))
-  }
-};
-
- out.push('M30');
-
-if (!drawnSegments) {
-  throw new Error('Nothing from this SVG falls inside the plot area.');
-}
+    if (!drawnSegments) {
+      throw new Error('Nothing from this SVG falls inside the plot area.');
+    }
 
     const optimizedOut = arcEnabled
       ? out
