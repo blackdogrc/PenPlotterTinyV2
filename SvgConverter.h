@@ -234,8 +234,8 @@ class SvgConverter {
   }
 
   // Return the longest circular run starting at `start` that stays within
-  // the configured radial error. G-code Y is Cartesian-up; SVG Y is down,
-  // so a positive SVG-angle sweep corresponds to G2.
+  // the configured radial error. Because SVG Y increases downward, a
+  // negative SVG-angle sweep maps to a clockwise G-code arc (G2).
   static fitArc(points, start, tolerance) {
     const circleThrough = (a, b, c) => {
       const d = 2 * (
@@ -302,7 +302,6 @@ class SvgConverter {
         Math.abs(sweep) >= 0.01 &&
         Math.abs(sweep) < 2 * Math.PI - 0.01
       ) {
-        //best = { end, center: circle, clockwise: sweep > 0 };
         best = { end, center: circle, clockwise: sweep < 0 };
       }
     }
@@ -349,18 +348,17 @@ class SvgConverter {
   }
 
   /**
-   * G2 and G3 both command a circular arc in the XY plane:
+   * G2 and G3 command circular arcs in the XY plane. G2 is clockwise and G3
+   * is counterclockwise when viewed from above the XY plane. I and J specify
+   * the arc center offsets from the start point in the usual relative-center
+   * convention.
    *
-   * G2: clockwise arc
-   * G3: counterclockwise arc
-   * The direction is viewed from above the XY plane, looking down the positive Z axis. The move starts at the machine's current position and
-   * ends at the specified X/Y endpoint; I and J usually specify the arc center's offsets from the start point.
+   * SVG Y increases downward, opposite to the usual Cartesian G-code Y axis.
+   * Consequently, a negative sweep measured in SVG coordinates maps to G2,
+   * and a positive sweep maps to G3. Firmware dialects can differ, so confirm
+   * how yours interprets I/J offsets and arc direction.
    *
-   * This converter: SVG's Y axis increases downward, unlike the usual G-code Cartesian Y axis. That reverses the apparent direction,
-   * so the clockwise/counterclockwise choice must account for that—as the arc helper's sweep > 0 check is intended to do.
-   * Firmware dialects can differ, so confirm how yours interprets I/J and arc direction.
-   *
-   * The arcEnabled flag allows this to generate G2/G3; if false, it generates G0/G1 commands.
+   * When arcEnabled is false, this converter emits G1 drawing moves instead.
    */
   static async convert(
     file,
