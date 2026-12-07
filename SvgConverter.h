@@ -302,7 +302,8 @@ class SvgConverter {
         Math.abs(sweep) >= 0.01 &&
         Math.abs(sweep) < 2 * Math.PI - 0.01
       ) {
-        best = { end, center: circle, clockwise: sweep > 0 };
+        //best = { end, center: circle, clockwise: sweep > 0 };
+        best = { end, center: circle, clockwise: sweep < 0 };
       }
     }
 
