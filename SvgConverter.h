@@ -701,13 +701,47 @@ static simplifyStraightRuns(points, toleranceMm = 0.5) {
           )
         );
 
-        const shapeMatrix = shape.getScreenCTM();
-        if (!shapeMatrix) {
-          unsupported = true;
-          continue;
-        }
 
-        const points = [];
+/*
+ This uses the exact vertices for paths the helper recognizes and retains current sampling as the fallback.
+ */
+       const shapeMatrix = shape.getScreenCTM();
+      if (!shapeMatrix) {
+        unsupported = true;
+        continue;
+      }
+
+      const sourceVertices = shape.localName === 'path'
+        ? SvgConverter.parseAbsoluteLinePathData(shape.getAttribute('d') || '')
+        : null;
+
+      const samplePoints = sourceVertices || Array.from(
+        { length: steps + 1 },
+        (_, i) => shape.getPointAtLength(length * i / steps)
+      );
+
+      const points = samplePoints.map(p => {
+        const screenPoint =
+          new DOMPoint(p.x, p.y).matrixTransform(shapeMatrix);
+        const q = screenPoint.matrixTransform(inverse);
+
+        return {
+          x: (q.x - vb.x) * physicalW / vb.w * scale + offsetX,
+          y: (q.y - vb.y) * physicalH / vb.h * scale + offsetY
+        };
+      });
+
+      sampledPointCount += points.length;
+
+      const cleaned = SvgConverter.simplifyAxisAligned(points);
+      const simplified = SvgConverter.simplifyPolyline(
+        cleaned, simplifyTolerance
+      );
+      simplifiedPointCount += simplified.length;
+/*
+sampling end
+*/
+
         for (let i = 0; i <= steps; i++) {
           const p = shape.getPointAtLength(length * i / steps);
           const screenPoint =
