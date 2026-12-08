@@ -249,10 +249,14 @@ class SvgConverter {
       const bb = b.x * b.x + b.y * b.y;
       const cc = c.x * c.x + c.y * c.y;
       const x = (
-        aa * (b.y - c.y) + bb * (c.y - a.y) + cc * (a.y - b.y)
+        aa * (b.y - c.y) +
+        bb * (c.y - a.y) +
+        cc * (a.y - b.y)
       ) / d;
       const y = (
-        aa * (c.x - b.x) + bb * (a.x - c.x) + cc * (b.x - a.x)
+        aa * (c.x - b.x) +
+        bb * (a.x - c.x) +
+        cc * (b.x - a.x)
       ) / d;
 
       return { x, y, r: Math.hypot(a.x - x, a.y - y) };
@@ -262,13 +266,19 @@ class SvgConverter {
 
     for (let end = start + 2; end < points.length; end++) {
       const mid = Math.floor((start + end) / 2);
-      const circle = circleThrough(points[start], points[mid], points[end]);
+      const circle = circleThrough(
+        points[start],
+        points[mid],
+        points[end]
+      );
+
       if (!circle || circle.r < 0.01) continue;
 
       let maxError = 0;
       let direction = 0;
       let sweep = 0;
       let valid = true;
+
       let previousAngle = Math.atan2(
         points[start].y - circle.y,
         points[start].x - circle.x
@@ -276,12 +286,19 @@ class SvgConverter {
 
       for (let i = start + 1; i <= end; i++) {
         const p = points[i];
+
         maxError = Math.max(
           maxError,
-          Math.abs(Math.hypot(p.x - circle.x, p.y - circle.y) - circle.r)
+          Math.abs(
+            Math.hypot(p.x - circle.x, p.y - circle.y) - circle.r
+          )
         );
 
-        const angle = Math.atan2(p.y - circle.y, p.x - circle.x);
+        const angle = Math.atan2(
+          p.y - circle.y,
+          p.x - circle.x
+        );
+
         let delta = angle - previousAngle;
         while (delta > Math.PI) delta -= 2 * Math.PI;
         while (delta < -Math.PI) delta += 2 * Math.PI;
@@ -295,33 +312,74 @@ class SvgConverter {
         sweep += delta;
         previousAngle = angle;
       }
-const maxChordAngle = 5 * Math.PI / 180;
-      const chordCount = Math.ceil(Math.abs(sweep) / maxChordAngle);
+
+      // Reject a nearly straight run even if the three sampled points
+      // happen to fit an extremely large circle.
+      const startPoint = points[start];
+      const endPoint = points[end];
+      const chordDx = endPoint.x - startPoint.x;
+      const chordDy = endPoint.y - startPoint.y;
+      const chordLength = Math.hypot(chordDx, chordDy);
+
+      let chordDeviation = 0;
+
+      if (chordLength > 1e-6) {
+        for (let i = start + 1; i < end; i++) {
+          const p = points[i];
+          const distance = Math.abs(
+            chordDx * (startPoint.y - p.y) -
+            chordDy * (startPoint.x - p.x)
+          ) / chordLength;
+
+          chordDeviation = Math.max(chordDeviation, distance);
+        }
+      }
+
+      // Estimate the maximum sagitta of the firmware's 5-degree chords.
+      const maxChordAngle = 5 * Math.PI / 180;
+      const chordCount =
+        Math.ceil(Math.abs(sweep) / maxChordAngle);
+
       const chordError = chordCount > 0
         ? circle.r * (
-            1 - Math.cos(Math.abs(sweep) / (2 * chordCount))
+            1 -
+            Math.cos(
+              Math.abs(sweep) / (2 * chordCount)
+            )
           )
         : Infinity;
+
+      const minArcSweep = 5 * Math.PI / 180;
+      const normalizedChordDeviation =
+        chordLength > 1e-6
+          ? chordDeviation / chordLength
+          : 0;
 
       if (
         valid &&
         maxError <= tolerance &&
         chordError <= tolerance &&
-        Math.abs(sweep) >= 0.01 &&
-        Math.abs(sweep) < 2 * Math.PI - 0.01
+        Math.abs(sweep) >= minArcSweep &&
+        Math.abs(sweep) < 2 * Math.PI - 0.01 &&
+        normalizedChordDeviation >= 0.002 &&
+        circle.r <= 20 * Math.max(chordLength, 0.01)
       ) {
-        best = { end, center: circle, clockwise: sweep < 0 };
+        best = {
+          end,
+          center: circle,
+          clockwise: sweep < 0
+        };
       }
-      
     }
 
     return best;
   }
 
-  static appendPathGcode(
-    out, points, drawingFeed, feedState,
-    arcEnabled, arcToleranceMm, arcMinSegments
-  ) {
+static appendPathGcode(
+  out, points, drawingFeed, feedState,
+  arcEnabled, arcToleranceMm, arcMinSegments,
+  arcEligible = true
+) {
     const fmt = n => (Object.is(n, -0) ? 0 : n).toFixed(3);
 
     const emit = line => {
@@ -335,9 +393,9 @@ const maxChordAngle = 5 * Math.PI / 180;
 
     let i = 0;
     while (i < points.length - 1) {
-      const arc = arcEnabled
-        ? SvgConverter.fitArc(points, i, arcToleranceMm)
-        : null;
+    const arc = arcEnabled && arcEligible
+  ? SvgConverter.fitArc(points, i, arcToleranceMm)
+  : null; 
 
       if (arc && arc.end - i >= arcMinSegments) {
         const start = points[i];
@@ -369,7 +427,7 @@ const maxChordAngle = 5 * Math.PI / 180;
    *
    * When arcEnabled is false, this converter emits G1 drawing moves instead.
    */
-  static async convert(
+    static async convert(
     file,
     width,
     height,
@@ -482,10 +540,12 @@ const maxChordAngle = 5 * Math.PI / 180;
 
     const drawable = allDrawable.filter(shape => {
       if (!ignoreViewBoxFrame || shape.localName !== 'rect') return true;
+
       const x = Number(shape.getAttribute('x') || 0);
       const y = Number(shape.getAttribute('y') || 0);
       const w = Number(shape.getAttribute('width'));
       const h = Number(shape.getAttribute('height'));
+
       const matchesViewBox =
         Number.isFinite(w) &&
         Number.isFinite(h) &&
@@ -493,6 +553,7 @@ const maxChordAngle = 5 * Math.PI / 180;
         closeTo(y, vb.y) &&
         closeTo(w, vb.w) &&
         closeTo(h, vb.h);
+
       return !matchesViewBox;
     });
 
@@ -523,6 +584,22 @@ const maxChordAngle = 5 * Math.PI / 180;
         }
         if (!Number.isFinite(length) || length <= 0) continue;
 
+        // Only allow fitting on source geometry that contains curves.
+        // Line-only paths (M/L/H/V/Z), line/polyline/polygon shapes, and
+        // ordinary rectangles remain G1 geometry.
+        let arcEligible =
+          shape.localName === 'circle' ||
+          shape.localName === 'ellipse';
+
+        if (shape.localName === 'path') {
+          const pathData = shape.getAttribute('d') || '';
+          arcEligible = /[CcSsQqTtAa]/.test(pathData);
+        } else if (shape.localName === 'rect') {
+          const rx = Number(shape.getAttribute('rx') || 0);
+          const ry = Number(shape.getAttribute('ry') || 0);
+          arcEligible = rx > 0 || ry > 0;
+        }
+
         const mmPerSvgUnitX = physicalW / vb.w * scale;
         const mmPerSvgUnitY = physicalH / vb.h * scale;
         const plottedMmPerSvgUnit = Math.max(
@@ -548,6 +625,7 @@ const maxChordAngle = 5 * Math.PI / 180;
           const screenPoint =
             new DOMPoint(p.x, p.y).matrixTransform(shapeMatrix);
           const q = screenPoint.matrixTransform(inverse);
+
           points.push({
             x: (q.x - vb.x) * physicalW / vb.w * scale + offsetX,
             y: (q.y - vb.y) * physicalH / vb.h * scale + offsetY
@@ -555,12 +633,17 @@ const maxChordAngle = 5 * Math.PI / 180;
         }
 
         sampledPointCount += points.length;
+
         const cleaned = SvgConverter.simplifyAxisAligned(points);
         const simplified = SvgConverter.simplifyPolyline(
           cleaned, simplifyTolerance
         );
         simplifiedPointCount += simplified.length;
-        paths.push(simplified);
+
+        paths.push({
+          points: simplified,
+          arcEligible
+        });
       }
     } finally {
       host.remove();
@@ -574,15 +657,41 @@ const maxChordAngle = 5 * Math.PI / 180;
     let drawnSegments = 0;
     const feedState = { written: false };
 
-    const pathsToDraw =
-      pathOrder === SvgConverter.NEAREST_NEIGHBOR
-        ? SvgConverter.orderPathsNearestNeighbor(paths)
-        : paths;
+    let pathsToDraw = paths;
+
+    if (pathOrder === SvgConverter.NEAREST_NEIGHBOR) {
+      // The ordering helper accepts point arrays and may return reversed
+      // copies. Match those arrays back to their path metadata by endpoint
+      // point-object identity so arc eligibility is preserved.
+      const orderedPointArrays = SvgConverter.orderPathsNearestNeighbor(
+        paths.map(path => path.points)
+      );
+
+      pathsToDraw = orderedPointArrays.map(orderedPoints => {
+        let sourcePath = paths.find(
+          path => path.points === orderedPoints
+        );
+
+        if (!sourcePath && orderedPoints.length > 0) {
+          sourcePath = paths.find(path =>
+            path.points.length === orderedPoints.length &&
+            path.points[0] === orderedPoints[orderedPoints.length - 1] &&
+            path.points[path.points.length - 1] === orderedPoints[0]
+          );
+        }
+
+        return {
+          points: orderedPoints,
+          arcEligible: sourcePath ? sourcePath.arcEligible : false
+        };
+      });
+    }
 
     const samePoint = (a, b, tolerance = 0.01) =>
       Math.hypot(a.x - b.x, a.y - b.y) < tolerance;
 
-    for (const points of pathsToDraw) {
+    for (const path of pathsToDraw) {
+      const points = path.points;
       let run = [];
 
       const flushRun = () => {
@@ -592,11 +701,22 @@ const maxChordAngle = 5 * Math.PI / 180;
         }
 
         const start = run[0];
-        out.push(`G0 X${start.x.toFixed(3)} Y${start.y.toFixed(3)}`, 'M3');
-        SvgConverter.appendPathGcode(
-          out, run, drawingFeed, feedState,
-          arcEnabled, arcToleranceMm, arcMinSegments
+        out.push(
+          `G0 X${start.x.toFixed(3)} Y${start.y.toFixed(3)}`,
+          'M3'
         );
+
+        SvgConverter.appendPathGcode(
+          out,
+          run,
+          drawingFeed,
+          feedState,
+          arcEnabled,
+          arcToleranceMm,
+          arcMinSegments,
+          path.arcEligible
+        );
+
         drawnSegments += run.length - 1;
         out.push('M5');
         run = [];
