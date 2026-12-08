@@ -496,6 +496,40 @@ static simplifyStraightRuns(points, toleranceMm = 0.5) {
 
   return result;
 }
+
+static parseAbsoluteLinePathData(d) {
+  const number = '[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
+  const command = new RegExp(
+    `([ML])\\s*(${number})(?:\\s*,\\s*|\\s+)(${number})`,
+    'iy'
+  );
+
+  const points = [];
+  let offset = 0;
+  let match;
+
+  while (offset < d.length) {
+    // The raster tracer emits explicit M/L commands and whitespace between
+    // them. Accept only that format; let other SVG path syntax use sampling.
+    const separator = d.slice(offset).match(/^[\s,]*/)[0];
+    offset += separator.length;
+    if (offset >= d.length) break;
+
+    command.lastIndex = offset;
+    match = command.exec(d);
+    if (!match) return null;
+
+    points.push({ x: Number(match[2]), y: Number(match[3]) });
+    offset = command.lastIndex;
+
+    if (points.length === 1 && match[1].toUpperCase() !== 'M') {
+      return null;
+    }
+  }
+
+  return points.length >= 2 ? points : null;
+}
+
   /**
    * G2 and G3 command circular arcs in the XY plane. G2 is clockwise and G3
    * is counterclockwise when viewed from above the XY plane. I and J specify
