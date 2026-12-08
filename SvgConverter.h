@@ -688,30 +688,10 @@ static simplifyStraightRuns(points, toleranceMm = 0.5) {
       end arc eligiblity
       */
 
-        const mmPerSvgUnitX = physicalW / vb.w * scale;
-        const mmPerSvgUnitY = physicalH / vb.h * scale;
-        const plottedMmPerSvgUnit = Math.max(
-          mmPerSvgUnitX, mmPerSvgUnitY
-        );
-        const steps = Math.max(
-          1,
-          Math.min(
-            10000,
-            Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm)
-          )
-        );
-
-
 /*
- This uses the exact vertices for paths the helper recognizes and retains current sampling as the fallback.
- */
-       const shapeMatrix = shape.getScreenCTM();
-      if (!shapeMatrix) {
-        unsupported = true;
-        continue;
-      }
-
-      const sourceVertices = shape.localName === 'path'
+*Sampling begin
+*/
+       const sourceVertices = shape.localName === 'path'
         ? SvgConverter.parseAbsoluteLinePathData(shape.getAttribute('d') || '')
         : null;
 
@@ -737,38 +717,16 @@ static simplifyStraightRuns(points, toleranceMm = 0.5) {
       const simplified = SvgConverter.simplifyPolyline(
         cleaned, simplifyTolerance
       );
+
       simplifiedPointCount += simplified.length;
-/*
-sampling end
-*/
-
-        for (let i = 0; i <= steps; i++) {
-          const p = shape.getPointAtLength(length * i / steps);
-          const screenPoint =
-            new DOMPoint(p.x, p.y).matrixTransform(shapeMatrix);
-          const q = screenPoint.matrixTransform(inverse);
-
-          points.push({
-            x: (q.x - vb.x) * physicalW / vb.w * scale + offsetX,
-            y: (q.y - vb.y) * physicalH / vb.h * scale + offsetY
-          });
-        }
-
-        sampledPointCount += points.length;
-
-        const cleaned = SvgConverter.simplifyAxisAligned(points);
-        const simplified = SvgConverter.simplifyStraightRuns(  SvgConverter.simplifyPolyline(cleaned, simplifyTolerance),  0.5); // initial straight-line tolerance in mm
-
-        simplifiedPointCount += simplified.length;
-
-        paths.push({
-          points: simplified,
-          arcEligible
-        });
+      paths.push({ points: simplified, arcEligible });
       }
     } finally {
       host.remove();
     }
+/*
+sampling end
+*/
 
     if (!paths.length) {
       throw new Error('No usable paths were found in the SVG.');
