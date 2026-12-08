@@ -666,16 +666,27 @@ static simplifyStraightRuns(points, toleranceMm = 0.5) {
         }
         if (!Number.isFinite(length) || length <= 0) continue;
 
+/*
+ * Determine arc eligible....
+ */
         let arcEligible =
-          shape.localName === 'path' ||
-          shape.localName === 'circle' ||
-          shape.localName === 'ellipse';
+        shape.localName === 'circle' ||
+        shape.localName === 'ellipse';
 
-        if (shape.localName === 'rect') {
-          const rx = Number(shape.getAttribute('rx') || 0);
-          const ry = Number(shape.getAttribute('ry') || 0);
-          arcEligible = rx > 0 || ry > 0;
-        }
+      if (shape.localName === 'path') {
+        const pathData = shape.getAttribute('d') || '';
+        arcEligible = /[CcSsQqTtAa]/.test(pathData);
+      }
+
+      if (shape.localName === 'rect') {
+        const rx = Number(shape.getAttribute('rx') || 0);
+        const ry = Number(shape.getAttribute('ry') || 0);
+        arcEligible = rx > 0 || ry > 0;
+      }
+
+      /* 
+      end arc eligiblity
+      */
 
         const mmPerSvgUnitX = physicalW / vb.w * scale;
         const mmPerSvgUnitY = physicalH / vb.h * scale;
