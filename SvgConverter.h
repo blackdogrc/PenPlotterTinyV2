@@ -721,7 +721,25 @@ static parseAbsoluteLinePathData(d) {
       /* 
       end arc eligiblity
       */
+const mmPerSvgUnitX = physicalW / vb.w * scale;
+const mmPerSvgUnitY = physicalH / vb.h * scale;
+const plottedMmPerSvgUnit = Math.max(
+  mmPerSvgUnitX,
+  mmPerSvgUnitY
+);
+const steps = Math.max(
+  1,
+  Math.min(
+    10000,
+    Math.ceil(length * plottedMmPerSvgUnit / maxSampleSpacingMm)
+  )
+);
 
+const shapeMatrix = shape.getScreenCTM();
+if (!shapeMatrix) {
+  unsupported = true;
+  continue;
+}
 /*
 *Sampling begin
 */
