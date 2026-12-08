@@ -188,7 +188,40 @@ class SvgConverter {
 
     return result;
   }
+static parseAbsoluteLinePathData(d) {
+  if (typeof d !== 'string') return null;
 
+  const number = '[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
+  const commandPattern = new RegExp(
+    `([ML])\\s*(${number})(?:\\s*,\\s*|\\s+)(${number})`,
+    'y'
+  );
+
+  const points = [];
+  let offset = 0;
+
+  while (offset < d.length) {
+    const separator = d.slice(offset).match(/^[\s,]*/);
+    offset += separator ? separator[0].length : 0;
+    if (offset >= d.length) break;
+
+    commandPattern.lastIndex = offset;
+    const match = commandPattern.exec(d);
+    if (!match) return null;
+
+    if (
+      (points.length === 0 && match[1] !== 'M') ||
+      (points.length > 0 && match[1] !== 'L')
+    ) {
+      return null;
+    }
+
+    points.push({ x: Number(match[2]), y: Number(match[3]) });
+    offset = commandPattern.lastIndex;
+  }
+
+  return points.length >= 2 ? points : null;
+}
   static orderPathsNearestNeighbor(paths, start = { x: 0, y: 0 }) {
     const remaining = paths.filter(points => points.length > 0);
     const ordered = [];
@@ -747,9 +780,11 @@ if (!shapeMatrix) {
         ? SvgConverter.parseAbsoluteLinePathData(shape.getAttribute('d') || '')
         : null;
 
-      const samplePoints = sourceVertices || Array.from(
-        { length: steps + 1 },
-        (_, i) => shape.getPointAtLength(length * i / steps)
+      const samplePoints =
+        sourceVertices ??
+        Array.from(
+          { length: steps + 1 },
+          (_, i) => shape.getPointAtLength(length * i / steps)
       );
 
       const points = samplePoints.map(p => {
