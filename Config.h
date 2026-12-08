@@ -109,3 +109,13 @@ static constexpr uint8_t QUEUE_SIZE = 24;
 static constexpr uint8_t PLANNER_CAPACITY = 16;
 
 
+// Arc subdivision limits. Smaller values improve arc accuracy but create
+// more short motor moves.
+/*
+*Use	    Chord error	Max  | chord length
+*Fast/sketch	0.05 mm	     |  3–4 mm
+*General	    0.02–0.03 mm |	2–3 mm
+*Fine detail	0.01–0.02 mm |	1–2 mm
+*/
+constexpr float ARC_MAX_CHORD_ERROR_MM = 0.01f;
+constexpr float ARC_MAX_CHORD_LENGTH_MM = 2.0f;

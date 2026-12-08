@@ -651,6 +651,13 @@ bool Motion::startArc(float centerXmm, float centerYmm,
     return false;
   }
 
+  if (!isfinite(ARC_MAX_CHORD_ERROR_MM) ||
+      ARC_MAX_CHORD_ERROR_MM <= 0.0f ||
+      !isfinite(ARC_MAX_CHORD_LENGTH_MM) ||
+      ARC_MAX_CHORD_LENGTH_MM <= 0.0f) {
+    return false;
+  }
+
   const double sx = static_cast<double>(xMm_) - centerXmm;
   const double sy = static_cast<double>(yMm_) - centerYmm;
   const double ex = static_cast<double>(endXmm) - centerXmm;
@@ -694,10 +701,55 @@ bool Motion::startArc(float centerXmm, float centerYmm,
     while (sweep <= 0.0) sweep += 2.0 * M_PI;
   }
 
-  // Policy: an endpoint within half a step-diagonal of the start is
-  // considered coincident, so G2/G3 represents a full circle.
+  // Treat an endpoint near the start as a full circle.
   if (endpointDistance <= resolutionToleranceMm) {
     sweep = clockwise ? -2.0 * M_PI : 2.0 * M_PI;
+  }
+
+  const float requestedSpeed =
+      min(feedMmMin, MAX_FEED_MM_MIN) / 60.0f;
+  const float limitedFeed =
+      min(feedMmMin, MAX_FEED_MM_MIN);
+  const float arcLength =
+      static_cast<float>(startRadius * fabs(sweep));
+
+  if (!isfinite(requestedSpeed) || requestedSpeed <= 0.0f ||
+      !isfinite(arcLength) || arcLength <= 0.0f) {
+    return false;
+  }
+
+  // Select a maximum angular step that meets both configured limits:
+  // 1. the chord's sagitta error is at most ARC_MAX_CHORD_ERROR_MM;
+  // 2. the chord length is at most ARC_MAX_CHORD_LENGTH_MM.
+  const double errorRatio =
+      static_cast<double>(ARC_MAX_CHORD_ERROR_MM) / startRadius;
+  const double errorCosArg =
+      fmax(-1.0, fmin(1.0, 1.0 - errorRatio));
+  const double maxAngleByError =
+      2.0 * acos(errorCosArg);
+
+  const double lengthRatio =
+      static_cast<double>(ARC_MAX_CHORD_LENGTH_MM) /
+      (2.0 * startRadius);
+  const double lengthAsinArg =
+      fmax(0.0, fmin(1.0, lengthRatio));
+  const double maxAngleByLength =
+      2.0 * asin(lengthAsinArg);
+
+  // A half-circle is the largest useful single chord.
+  const double maxSegmentAngle =
+      fmin(M_PI, fmin(maxAngleByError, maxAngleByLength));
+
+  if (!isfinite(maxSegmentAngle) || maxSegmentAngle <= 0.0) {
+    return false;
+  }
+
+  const double requiredSegments =
+      ceil(fabs(sweep) / maxSegmentAngle);
+
+  if (!isfinite(requiredSegments) || requiredSegments < 1.0 ||
+      requiredSegments > static_cast<double>(UINT32_MAX)) {
+    return false;
   }
 
   arcCenterXmm_ = centerXmm;
@@ -705,27 +757,16 @@ bool Motion::startArc(float centerXmm, float centerYmm,
   arcRadiusMm_ = static_cast<float>(startRadius);
   arcStartAngle_ = static_cast<float>(startAngle);
   arcSweepRad_ = static_cast<float>(sweep);
-  arcLengthMm_ = arcRadiusMm_ * fabsf(arcSweepRad_);
+  arcLengthMm_ = arcLength;
   arcDistanceMm_ = 0.0f;
   arcSpeedMmSec_ = 0.0f;
   arcClockwise_ = clockwise;
   arcEndXmm_ = endXmm;
   arcEndYmm_ = endYmm;
 
-  const float requestedSpeed =
-      min(feedMmMin, MAX_FEED_MM_MIN) / 60.0f;
-  if (!isfinite(requestedSpeed) || requestedSpeed <= 0.0f ||
-      !isfinite(arcLengthMm_) || arcLengthMm_ <= 0.0f) {
-    return false;
-  }
-
   arcMaxSpeedMmSec_ = requestedSpeed;
-  arcFeedMmMin_ = min(feedMmMin, MAX_FEED_MM_MIN);
-
-  const float maxSegmentAngle =
-      5.0f * static_cast<float>(M_PI) / 180.0f;
-  arcSegmentCount_ = static_cast<uint32_t>(
-      ceilf(fabsf(arcSweepRad_) / maxSegmentAngle));
+  arcFeedMmMin_ = limitedFeed;
+  arcSegmentCount_ = static_cast<uint32_t>(requiredSegments);
   if (arcSegmentCount_ == 0) arcSegmentCount_ = 1;
 
   arcSegmentIndex_ = 0;
