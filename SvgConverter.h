@@ -233,7 +233,7 @@ class SvgConverter {
     return ordered;
   }
 
-  // Return the longest circular run starting at `start` that stays within
+    // Return the longest circular run starting at `start` that stays within
   // the configured radial error. Because SVG Y increases downward, a
   // negative SVG-angle sweep maps to a clockwise G-code arc (G2).
   static fitArc(points, start, tolerance) {
@@ -248,28 +248,67 @@ class SvgConverter {
       const aa = a.x * a.x + a.y * a.y;
       const bb = b.x * b.x + b.y * b.y;
       const cc = c.x * c.x + c.y * c.y;
+
       const x = (
         aa * (b.y - c.y) +
         bb * (c.y - a.y) +
         cc * (a.y - b.y)
       ) / d;
+
       const y = (
         aa * (c.x - b.x) +
         bb * (a.x - c.x) +
         cc * (b.x - a.x)
       ) / d;
 
-      return { x, y, r: Math.hypot(a.x - x, a.y - y) };
+      return {
+        x,
+        y,
+        r: Math.hypot(a.x - x, a.y - y)
+      };
     };
 
     let best = null;
 
     for (let end = start + 2; end < points.length; end++) {
+      const first = points[start];
+      const last = points[end];
+
+      const chordDx = last.x - first.x;
+      const chordDy = last.y - first.y;
+      const chordLength = Math.hypot(chordDx, chordDy);
+
+      if (chordLength < 1e-6) continue;
+
+      // Reject runs whose sampled points remain too close to the straight
+      // endpoint chord. This is the main protection against fitting a
+      // large-radius circle to a vertical or horizontal line.
+      let maxChordDeviation = 0;
+
+      for (let i = start + 1; i < end; i++) {
+        const p = points[i];
+        const cross =
+          chordDx * (first.y - p.y) -
+          chordDy * (first.x - p.x);
+
+        const deviation = Math.abs(cross) / chordLength;
+        maxChordDeviation = Math.max(
+          maxChordDeviation,
+          deviation
+        );
+      }
+
+      // Points and tolerance are in plotted millimeters.
+      // 0.04 mm is a conservative starting value for traced lines.
+      const minArcDeviation = Math.max(0.04, tolerance * 0.5);
+
+      if (maxChordDeviation < minArcDeviation) continue;
+
       const mid = Math.floor((start + end) / 2);
       const circle = circleThrough(
-        points[start],
+        first,
         points[mid],
-        points[end]
+        last
       );
 
       if (!circle || circle.r < 0.01) continue;
@@ -280,8 +319,8 @@ class SvgConverter {
       let valid = true;
 
       let previousAngle = Math.atan2(
-        points[start].y - circle.y,
-        points[start].x - circle.x
+        first.y - circle.y,
+        first.x - circle.x
       );
 
       for (let i = start + 1; i <= end; i++) {
@@ -290,7 +329,10 @@ class SvgConverter {
         maxError = Math.max(
           maxError,
           Math.abs(
-            Math.hypot(p.x - circle.x, p.y - circle.y) - circle.r
+            Math.hypot(
+              p.x - circle.x,
+              p.y - circle.y
+            ) - circle.r
           )
         );
 
@@ -300,12 +342,22 @@ class SvgConverter {
         );
 
         let delta = angle - previousAngle;
-        while (delta > Math.PI) delta -= 2 * Math.PI;
-        while (delta < -Math.PI) delta += 2 * Math.PI;
+
+        while (delta > Math.PI) {
+          delta -= 2 * Math.PI;
+        }
+
+        while (delta < -Math.PI) {
+          delta += 2 * Math.PI;
+        }
 
         if (Math.abs(delta) > 1e-5) {
           const sign = Math.sign(delta);
-          if (direction && sign !== direction) valid = false;
+
+          if (direction && sign !== direction) {
+            valid = false;
+          }
+
           direction = sign;
         }
 
@@ -313,56 +365,11 @@ class SvgConverter {
         previousAngle = angle;
       }
 
-      // Reject a nearly straight run even if the three sampled points
-      // happen to fit an extremely large circle.
-      const startPoint = points[start];
-      const endPoint = points[end];
-      const chordDx = endPoint.x - startPoint.x;
-      const chordDy = endPoint.y - startPoint.y;
-      const chordLength = Math.hypot(chordDx, chordDy);
-
-      let chordDeviation = 0;
-
-      if (chordLength > 1e-6) {
-        for (let i = start + 1; i < end; i++) {
-          const p = points[i];
-          const distance = Math.abs(
-            chordDx * (startPoint.y - p.y) -
-            chordDy * (startPoint.x - p.x)
-          ) / chordLength;
-
-          chordDeviation = Math.max(chordDeviation, distance);
-        }
-      }
-
-      // Estimate the maximum sagitta of the firmware's 5-degree chords.
-      const maxChordAngle = 5 * Math.PI / 180;
-      const chordCount =
-        Math.ceil(Math.abs(sweep) / maxChordAngle);
-
-      const chordError = chordCount > 0
-        ? circle.r * (
-            1 -
-            Math.cos(
-              Math.abs(sweep) / (2 * chordCount)
-            )
-          )
-        : Infinity;
-
-      const minArcSweep = 5 * Math.PI / 180;
-      const normalizedChordDeviation =
-        chordLength > 1e-6
-          ? chordDeviation / chordLength
-          : 0;
-
       if (
         valid &&
         maxError <= tolerance &&
-        chordError <= tolerance &&
-        Math.abs(sweep) >= minArcSweep &&
-        Math.abs(sweep) < 2 * Math.PI - 0.01 &&
-        normalizedChordDeviation >= 0.002 &&
-        circle.r <= 20 * Math.max(chordLength, 0.01)
+        Math.abs(sweep) >= 0.01 &&
+        Math.abs(sweep) < 2 * Math.PI - 0.01
       ) {
         best = {
           end,
@@ -587,16 +594,33 @@ static appendPathGcode(
         // Only allow fitting on source geometry that contains curves.
         // Line-only paths (M/L/H/V/Z), line/polyline/polygon shapes, and
         // ordinary rectangles remain G1 geometry.
-        let arcEligible =
-          shape.localName === 'path' ||
-          shape.localName === 'circle' ||
-          shape.localName === 'ellipse';
+  //       let arcEligible =
+  //        shape.localName === 'path' ||
+  //         shape.localName === 'circle' ||
+  //         shape.localName === 'ellipse';
 
-        if (shape.localName === 'rect') {
-          const rx = Number(shape.getAttribute('rx') || 0);
-          const ry = Number(shape.getAttribute('ry') || 0);
-          arcEligible = rx > 0 || ry > 0;
-        }
+        // if (shape.localName === 'rect') {
+        //   const rx = Number(shape.getAttribute('rx') || 0);
+        //   const ry = Number(shape.getAttribute('ry') || 0);
+        //   arcEligible = rx > 0 || ry > 0;
+        // }
+
+///TEST
+let arcEligible = false;
+
+if (
+  shape.localName === 'circle' ||
+  shape.localName === 'ellipse'
+) {
+  arcEligible = true;
+}
+
+if (shape.localName === 'path') {
+  const pathData = shape.getAttribute('d') || '';
+  arcEligible = /[CcSsQqTtAa]/.test(pathData);
+}
+///test end.
+
 
         const mmPerSvgUnitX = physicalW / vb.w * scale;
         const mmPerSvgUnitY = physicalH / vb.h * scale;
