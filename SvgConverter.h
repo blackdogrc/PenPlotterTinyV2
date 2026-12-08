@@ -295,15 +295,24 @@ class SvgConverter {
         sweep += delta;
         previousAngle = angle;
       }
+const maxChordAngle = 5 * Math.PI / 180;
+      const chordCount = Math.ceil(Math.abs(sweep) / maxChordAngle);
+      const chordError = chordCount > 0
+        ? circle.r * (
+            1 - Math.cos(Math.abs(sweep) / (2 * chordCount))
+          )
+        : Infinity;
 
       if (
         valid &&
         maxError <= tolerance &&
+        chordError <= tolerance &&
         Math.abs(sweep) >= 0.01 &&
         Math.abs(sweep) < 2 * Math.PI - 0.01
       ) {
         best = { end, center: circle, clockwise: sweep < 0 };
       }
+      
     }
 
     return best;
