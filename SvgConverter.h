@@ -421,6 +421,81 @@ static appendPathGcode(
     }
   }
 
+
+  /**
+  Identify that straignt line runs (diagnoal) are processed correctly.
+  **/
+static simplifyStraightRuns(points, toleranceMm = 0.5) {
+  if (points.length < 3 || toleranceMm <= 0) return points;
+
+  const result = [points[0]];
+  const toleranceSq = toleranceMm * toleranceMm;
+
+  for (let i = 1; i < points.length - 1;) {
+    const start = result[result.length - 1];
+    let endIndex = i + 1;
+    let farthestIndex = -1;
+    let farthestDistanceSq = 0;
+
+    for (; endIndex < points.length; endIndex++) {
+      const end = points[endIndex];
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const lengthSq = dx * dx + dy * dy;
+
+      if (lengthSq < 1e-8) continue;
+
+      let maxDistanceSq = 0;
+      let farthest = -1;
+
+      for (let j = i; j < endIndex; j++) {
+        const p = points[j];
+        const t = Math.max(
+          0,
+          Math.min(
+            1,
+            ((p.x - start.x) * dx +
+             (p.y - start.y) * dy) / lengthSq
+          )
+        );
+
+        const ex = p.x - (start.x + t * dx);
+        const ey = p.y - (start.y + t * dy);
+        const distanceSq = ex * ex + ey * ey;
+
+        if (distanceSq > maxDistanceSq) {
+          maxDistanceSq = distanceSq;
+          farthest = j;
+        }
+      }
+
+      if (maxDistanceSq <= toleranceSq) {
+        farthestIndex = endIndex;
+        farthestDistanceSq = maxDistanceSq;
+        continue;
+      }
+
+      break;
+    }
+
+    if (farthestIndex > i) {
+      result.push(points[farthestIndex]);
+      i = farthestIndex + 1;
+    } else {
+      result.push(points[i]);
+      i++;
+    }
+  }
+
+  if (
+    result[result.length - 1] !==
+    points[points.length - 1]
+  ) {
+    result.push(points[points.length - 1]);
+  }
+
+  return result;
+}
   /**
    * G2 and G3 command circular arcs in the XY plane. G2 is clockwise and G3
    * is counterclockwise when viewed from above the XY plane. I and J specify
@@ -591,36 +666,16 @@ static appendPathGcode(
         }
         if (!Number.isFinite(length) || length <= 0) continue;
 
-        // Only allow fitting on source geometry that contains curves.
-        // Line-only paths (M/L/H/V/Z), line/polyline/polygon shapes, and
-        // ordinary rectangles remain G1 geometry.
-  //       let arcEligible =
-  //        shape.localName === 'path' ||
-  //         shape.localName === 'circle' ||
-  //         shape.localName === 'ellipse';
+        let arcEligible =
+          shape.localName === 'path' ||
+          shape.localName === 'circle' ||
+          shape.localName === 'ellipse';
 
-        // if (shape.localName === 'rect') {
-        //   const rx = Number(shape.getAttribute('rx') || 0);
-        //   const ry = Number(shape.getAttribute('ry') || 0);
-        //   arcEligible = rx > 0 || ry > 0;
-        // }
-
-///TEST
-let arcEligible = false;
-
-if (
-  shape.localName === 'circle' ||
-  shape.localName === 'ellipse'
-) {
-  arcEligible = true;
-}
-
-if (shape.localName === 'path') {
-  const pathData = shape.getAttribute('d') || '';
-  arcEligible = /[CcSsQqTtAa]/.test(pathData);
-}
-///test end.
-
+        if (shape.localName === 'rect') {
+          const rx = Number(shape.getAttribute('rx') || 0);
+          const ry = Number(shape.getAttribute('ry') || 0);
+          arcEligible = rx > 0 || ry > 0;
+        }
 
         const mmPerSvgUnitX = physicalW / vb.w * scale;
         const mmPerSvgUnitY = physicalH / vb.h * scale;
@@ -657,9 +712,8 @@ if (shape.localName === 'path') {
         sampledPointCount += points.length;
 
         const cleaned = SvgConverter.simplifyAxisAligned(points);
-        const simplified = SvgConverter.simplifyPolyline(
-          cleaned, simplifyTolerance
-        );
+        const simplified = SvgConverter.simplifyStraightRuns(  SvgConverter.simplifyPolyline(cleaned, simplifyTolerance),  0.5); // initial straight-line tolerance in mm
+
         simplifiedPointCount += simplified.length;
 
         paths.push({
