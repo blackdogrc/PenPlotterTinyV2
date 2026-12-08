@@ -588,13 +588,11 @@ static appendPathGcode(
         // Line-only paths (M/L/H/V/Z), line/polyline/polygon shapes, and
         // ordinary rectangles remain G1 geometry.
         let arcEligible =
+          shape.localName === 'path' ||
           shape.localName === 'circle' ||
           shape.localName === 'ellipse';
 
-        if (shape.localName === 'path') {
-          const pathData = shape.getAttribute('d') || '';
-          arcEligible = /[CcSsQqTtAa]/.test(pathData);
-        } else if (shape.localName === 'rect') {
+        if (shape.localName === 'rect') {
           const rx = Number(shape.getAttribute('rx') || 0);
           const ry = Number(shape.getAttribute('ry') || 0);
           arcEligible = rx > 0 || ry > 0;
